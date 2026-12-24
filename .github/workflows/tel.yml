@@ -28,24 +28,82 @@ jobs:
           ref: ${{ env.REV }}
           path: src
 
-      - name: Turn on the telephony daemons
+      - name: Patch daemons and kernel logging
         run: |
           python3 - <<'EOF'
           import re
-          path = 'src/tools/fwprep/launchd.go'
-          text = open(path, encoding='utf-8').read()
+
+          def edit(path, old, new):
+              path = 'src/' + path
+              text = open(path, encoding='utf-8').read()
+              assert text.count(old) == 1, (path, old)
+              open(path, 'w', encoding='utf-8').write(text.replace(old, new))
+
+          # 1. telephony daemons
+          p = 'src/tools/fwprep/launchd.go'
+          text = open(p, encoding='utf-8').read()
           labels = ['com.apple.CommCenter', 'com.apple.CommCenterMobileHelper',
                     'com.apple.telephonyutilities.callservicesd']
-          for label in labels:
-              line = f'\t"{label}",\n'
-              assert text.count(line) == 1, label
+          for x in labels:
+              line = f'\t"{x}",\n'
+              assert text.count(line) == 1, x
               text = text.replace(line, '')
           end = '}, accountServiceLabels...)'
-          assert text.count(end) == 1, 'reenabled list'
+          assert text.count(end) == 1
           text = text.replace(end, ''.join(f'\t"{x}",\n' for x in labels) + end)
-          text, count = re.subn(r'(const launchdPruneVersion = "[^"\\]+)\\n"', r'\1-tel1\\n"', text)
-          assert count == 1, 'version'
-          open(path, 'w', encoding='utf-8').write(text)
+          text, n = re.subn(r'(const launchdPruneVersion = "[^"\\]+)\\n"', r'\1-tel1\\n"', text)
+          assert n == 1
+          open(p, 'w', encoding='utf-8').write(text)
+
+          # 2. kernel: light logging for phone and message processes only
+          edit('kernel/log.h', 'void log_program(const char* base);\n',
+               'void log_program(const char* base);\n'
+               'extern bool g_tel;\n'
+               'bool tel_program(const char* path);\n')
+          edit('kernel/log.cpp', 'void log_program(const char* base) {\n',
+               '''bool g_tel = false;
+
+          bool tel_program(const char* path) {
+            const char* base = strrchr(path, '/');
+            base = base ? base + 1 : path;
+            for (const char* n : {"CommCenter", "callservicesd", "InCallService", "MobilePhone", "MobileSMS", "imagent"})
+              if (strcmp(base, n) == 0) return true;
+            return false;
+          }
+
+          void log_program(const char* base) {
+            g_tel = tel_program(base);
+            if (g_tel) logf("TEL exec %s pid %d", base, static_cast<int>(getpid()));
+          ''')
+          edit('kernel/bsd.cpp', 'if (!guarded && log_on(Log::kTrap) && len < 1024) {',
+               'if (!guarded && (log_on(Log::kTrap) || (g_tel && (fd == 1 || fd == 2))) && len < 1024) {')
+          edit('kernel/bsd.cpp', 'if (!guarded && log_on(Log::kTrap) && (fd == 1 || fd == 2)) {',
+               'if (!guarded && (log_on(Log::kTrap) || g_tel) && (fd == 1 || fd == 2)) {')
+          edit('kernel/ipc.cpp', '''  if (log_on(Log::kTrap)) {
+              char hex[3 * 96 + 1] = {};''', '''  if (g_tel) {
+              // Readable strings of each received message (XPC keys, selectors, values).
+              char s[1600];
+              size_t k = 0, run = 0;
+              const size_t limit = meta.size < 4096 ? meta.size : 4096;
+              for (size_t i = 0; i < limit && k < sizeof s - 2; ++i) {
+                const unsigned char ch = static_cast<unsigned char>(out[i]);
+                if (ch >= 0x20 && ch < 0x7f) {
+                  s[k++] = static_cast<char>(ch);
+                  ++run;
+                } else {
+                  if (run && run < 3) k -= run;
+                  else if (run) s[k++] = '|';
+                  run = 0;
+                }
+              }
+              s[k] = 0;
+              if (k > 3) logf("TEL rcv pid %d id %u: %s", static_cast<int>(getpid()), static_cast<unsigned>(m->id), s);
+            }
+            if (log_on(Log::kTrap)) {
+              char hex[3 * 96 + 1] = {};''')
+          edit('kernel/proc.cpp', '  if (g_panel_env) out[n++] = g_panel_env;\n',
+               '  if (tel_program(gpath) && n < 16) out[n++] = "OS_ACTIVITY_DT_MODE=1";\n'
+               '  if (g_panel_env) out[n++] = g_panel_env;\n')
           EOF
           git -C src diff
 
@@ -59,6 +117,8 @@ jobs:
           NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
           [ -d "$NDK" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
           ANDROID_NDK="$NDK" src/scripts/build-fwprep.sh android
+          ANDROID_NDK="$NDK" src/scripts/build.sh
+          "$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" src/build/android/ikernel
 
       # Keeping the key lets a later build install over this one.
       - uses: actions/cache@v6
@@ -66,13 +126,14 @@ jobs:
           path: debug.keystore
           key: tel-keystore-v1
 
-      - name: Replace fwprep and sign
+      - name: Replace fwprep and ikernel, then sign
         run: |
           mkdir -p lib/arm64-v8a out
           cp src/build/android/fwprep lib/arm64-v8a/libfwprep.so
+          cp src/build/android/ikernel lib/arm64-v8a/libikernel.so
           cp iDroid-beta.apk patched.apk
-          zip -q -d patched.apk lib/arm64-v8a/libfwprep.so
-          zip -q patched.apk lib/arm64-v8a/libfwprep.so
+          zip -q -d patched.apk lib/arm64-v8a/libfwprep.so lib/arm64-v8a/libikernel.so
+          zip -q patched.apk lib/arm64-v8a/libfwprep.so lib/arm64-v8a/libikernel.so
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           "$BT/zipalign" -f 4 patched.apk aligned.apk
           [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android \

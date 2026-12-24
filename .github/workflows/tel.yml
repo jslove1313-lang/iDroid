@@ -1,0 +1,87 @@
+name: tel-apk
+on:
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/tel.yml']
+
+env:
+  NDK_VERSION: 29.0.14206865
+
+jobs:
+  repack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download the official beta APK
+        run: |
+          base=https://github.com/tiann/iDroid/releases/download/beta
+          curl -fsSLO "$base/iDroid-beta.apk"
+          curl -fsSLO "$base/iDroid-beta.apk.sha256"
+          sha256sum -c iDroid-beta.apk.sha256
+          REV=$(unzip -p iDroid-beta.apk assets/revision.txt | tr -d '[:space:]')
+          echo "REV=${REV%-dirty}" >> "$GITHUB_ENV"
+
+      - name: Get the source the APK was built from
+        uses: actions/checkout@v7
+        with:
+          repository: tiann/iDroid
+          ref: ${{ env.REV }}
+          path: src
+
+      - name: Turn on the telephony daemons
+        run: |
+          python3 - <<'EOF'
+          import re
+          path = 'src/tools/fwprep/launchd.go'
+          text = open(path, encoding='utf-8').read()
+          labels = ['com.apple.CommCenter', 'com.apple.CommCenterMobileHelper',
+                    'com.apple.telephonyutilities.callservicesd']
+          for label in labels:
+              line = f'\t"{label}",\n'
+              assert text.count(line) == 1, label
+              text = text.replace(line, '')
+          end = '}, accountServiceLabels...)'
+          assert text.count(end) == 1, 'reenabled list'
+          text = text.replace(end, ''.join(f'\t"{x}",\n' for x in labels) + end)
+          text, count = re.subn(r'(const launchdPruneVersion = "[^"\\]+)\\n"', r'\1-tel1\\n"', text)
+          assert count == 1, 'version'
+          open(path, 'w', encoding='utf-8').write(text)
+          EOF
+          git -C src diff
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: src/tools/fwprep/go.mod
+          cache-dependency-path: src/tools/fwprep/go.sum
+
+      - name: Build fwprep
+        run: |
+          NDK="$ANDROID_HOME/ndk/$NDK_VERSION"
+          [ -d "$NDK" ] || yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" >/dev/null
+          ANDROID_NDK="$NDK" src/scripts/build-fwprep.sh android
+
+      # Keeping the key lets a later build install over this one.
+      - uses: actions/cache@v6
+        with:
+          path: debug.keystore
+          key: tel-keystore-v1
+
+      - name: Replace fwprep and sign
+        run: |
+          mkdir -p lib/arm64-v8a out
+          cp src/build/android/fwprep lib/arm64-v8a/libfwprep.so
+          cp iDroid-beta.apk patched.apk
+          zip -q -d patched.apk lib/arm64-v8a/libfwprep.so
+          zip -q patched.apk lib/arm64-v8a/libfwprep.so
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          "$BT/zipalign" -f 4 patched.apk aligned.apk
+          [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android \
+            -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=iDroid tel"
+          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
+            --out out/iDroid-tel.apk aligned.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: iDroid-tel
+          path: out/iDroid-tel.apk
+          if-no-files-found: error

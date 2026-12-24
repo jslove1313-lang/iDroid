@@ -29,9 +29,11 @@ jobs:
           path: src
 
       - name: Patch daemons and kernel logging
+        env:
+          TEL_TOKEN: ${{ secrets.TEL_TOKEN }}
         run: |
           python3 - <<'EOF'
-          import re
+          import os, re
 
           missing = []
 
@@ -109,12 +111,63 @@ jobs:
               }
               s[k] = 0;
               if (k > 3) logf("TEL rcv pid %d id %u: %s", static_cast<int>(getpid()), static_cast<unsigned>(m->id), s);
+              // The call's start reply, whole, to learn which bytes say "failed".
+              static const char kDone[] = "actionCompleted:completionHandler:";
+              static const char kCalls[] = "handleCurrentCallsChanged:";
+          static const char kCommit[] = "commitTransaction:";
+          if (meta.size <= 32768 && (memmem(out, meta.size, kDone, sizeof kDone - 1) ||
+              memmem(out, meta.size, kCalls, sizeof kCalls - 1) ||
+              memmem(out, meta.size, kCommit, sizeof kCommit - 1))) {
+                for (size_t at = 0; at < meta.size; at += 512) {
+                  char h[1025];
+                  const size_t n = meta.size - at < 512 ? meta.size - at : 512;
+                  for (size_t q = 0; q < n; ++q) snprintf(h + 2 * q, 3, "%02x", static_cast<unsigned char>(out[at + q]));
+                  logf("TEL reply %zu/%u: %s", at, static_cast<unsigned>(meta.size), h);
+                }
+              }
             }
             if (log_on(Log::kTrap)) {
               char hex[3 * 96 + 1] = {};''')
           edit('kernel/proc.cpp', '  if (g_panel_env) out[n++] = g_panel_env;\n',
                '  if (tel_program(gpath) && n < 16) out[n++] = "OS_ACTIVITY_DT_MODE=1";\n'
                '  if (g_panel_env) out[n++] = g_panel_env;\n')
+
+          # 3. forward CommCenter's outgoing call line to the bridge app
+          token = os.environ.get('TEL_TOKEN', '')
+          assert re.fullmatch('[A-Za-z0-9]{16,64}', token), 'Set the TEL_TOKEN secret: 16-64 letters or digits'
+          edit('kernel/log.h', 'bool tel_program(const char* path);\n',
+               'bool tel_program(const char* path);\nvoid tel_dial_line(const char* text);\n')
+          edit('kernel/log.cpp', 'bool g_tel = false;\n', """bool g_tel = false;
+          static bool g_commcenter = false;
+
+          // "### Call(DialRequested) <uuid> <number> on slot ..." from CommCenter only.
+          void tel_dial_line(const char* text) {
+            static const char kMark[] = "### Call(DialRequested) ";
+            if (!g_commcenter || strncmp(text, kMark, sizeof kMark - 1) != 0) return;
+            char id[40], number[24];
+            if (sscanf(text + sizeof kMark - 1, "%39s %23s", id, number) != 2) return;
+            const char* digits = number[0] == '+' ? number + 1 : number;
+            const size_t n = strlen(digits);
+            if (n < 7 || n > 15 || strspn(digits, "0123456789") != n) return;
+            char msg[160];
+            const int len = snprintf(msg, sizeof msg, "%s %s %s", "@TOKEN@", id, number);
+            const int fd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+            if (fd < 0) return;
+            sockaddr_in to{};
+            to.sin_family = AF_INET;
+            to.sin_port = htons(8766);
+            to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            const bool sent = sendto(fd, msg, len, MSG_DONTWAIT, reinterpret_cast<sockaddr*>(&to), sizeof to) == len;
+            close(fd);
+            logf("TEL dial forwarded: %s", sent ? "yes" : "no");
+          }
+          """.replace('@TOKEN@', token))
+          edit('kernel/log.cpp', '#include "log.h"\n',
+               '#include "log.h"\n\n#include <arpa/inet.h>\n#include <netinet/in.h>\n#include <sys/socket.h>\n')
+          edit('kernel/log.cpp', '  g_tel = tel_program(base);\n',
+               '  g_tel = tel_program(base);\n  g_commcenter = strcmp(base, "CommCenter") == 0;\n')
+          line = 'if (m > 0 && !copy_in(t, reinterpret_cast<uint64_t>(part.iov_base), m)) break;\n'
+          edit('kernel/bsd.cpp', line, line + '          t[m] = 0;\n          tel_dial_line(t);\n')
           assert not missing, missing
           EOF
           git -C src diff
@@ -153,8 +206,166 @@ jobs:
           "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
             --out out/iDroid-tel.apk aligned.apk
 
+      - name: Build the Galaxy bridge app
+        env:
+          TEL_TOKEN: ${{ secrets.TEL_TOKEN }}
+        run: |
+          mkdir -p br/obj br/dex
+          cat > br/AndroidManifest.xml <<'END'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.tel.bridge"
+              android:versionCode="1" android:versionName="1.0">
+              <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="35" />
+              <uses-permission android:name="android.permission.CALL_PHONE" />
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <application android:label="iOS 전화 브리지">
+                  <activity android:name=".Main" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+                  <service android:name=".Bridge" android:exported="false" android:foregroundServiceType="specialUse">
+                      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="Receives dial requests from iDroid on this device" />
+                  </service>
+              </application>
+          </manifest>
+          END
+          cat > br/Main.java <<'END'
+          package dev.tel.bridge;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.widget.TextView;
+
+          public class Main extends Activity {
+              private TextView text;
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  text = new TextView(this);
+                  text.setPadding(48, 160, 48, 48);
+                  text.setTextSize(18);
+                  setContentView(text);
+                  if (checkSelfPermission(Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
+                      String[] wanted = Build.VERSION.SDK_INT >= 33
+                              ? new String[] {Manifest.permission.CALL_PHONE, Manifest.permission.POST_NOTIFICATIONS}
+                              : new String[] {Manifest.permission.CALL_PHONE};
+                      requestPermissions(wanted, 1);
+                  } else {
+                      start();
+                  }
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int code, String[] p, int[] r) {
+                  if (checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED) start();
+                  else text.setText("전화 권한이 필요해요. 설정에서 허용한 뒤 다시 열어 주세요.");
+              }
+
+              private void start() {
+                  startForegroundService(new Intent(this, Bridge.class));
+                  text.setText("브리지가 켜져 있어요. 이 상태에서 iDroid의 전화 앱으로 거세요.\n\n긴급전화는 갤럭시 전화 앱을 사용하세요.");
+              }
+          }
+          END
+          cat > br/Bridge.java <<'END'
+          package dev.tel.bridge;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.IBinder;
+          import android.os.SystemClock;
+          import android.telecom.TelecomManager;
+          import android.telephony.TelephonyManager;
+          import android.util.Log;
+          import java.net.DatagramPacket;
+          import java.net.DatagramSocket;
+          import java.net.InetAddress;
+          import java.nio.charset.StandardCharsets;
+          import java.security.MessageDigest;
+
+          public class Bridge extends Service {
+              private Thread worker;
+              private long last;
+              private String lastId = "";
+
+              @Override
+              public IBinder onBind(Intent i) {
+                  return null;
+              }
+
+              @Override
+              public int onStartCommand(Intent i, int flags, int id) {
+                  NotificationManager nm = getSystemService(NotificationManager.class);
+                  nm.createNotificationChannel(new NotificationChannel("b", "Bridge", NotificationManager.IMPORTANCE_LOW));
+                  startForeground(1, new Notification.Builder(this, "b")
+                          .setSmallIcon(android.R.drawable.sym_action_call)
+                          .setContentTitle("iOS 전화 브리지 실행 중").build());
+                  if (worker == null || !worker.isAlive()) {
+                      worker = new Thread(this::listen);
+                      worker.start();
+                  }
+                  return START_STICKY;
+              }
+
+              private void listen() {
+                  try (DatagramSocket s = new DatagramSocket(8766, InetAddress.getByName("127.0.0.1"))) {
+                      byte[] buf = new byte[256];
+                      while (true) {
+                          DatagramPacket p = new DatagramPacket(buf, buf.length);
+                          s.receive(p);
+                          handle(new String(buf, 0, p.getLength(), StandardCharsets.US_ASCII));
+                      }
+                  } catch (Exception e) {
+                      Log.e("TelBridge", "listen failed", e);
+                  }
+              }
+
+              // "<token> <call uuid> <number>"
+              private void handle(String message) {
+                  String[] f = message.split(" ");
+                  if (f.length != 3 || !MessageDigest.isEqual(f[0].getBytes(), Token.VALUE.getBytes())) return;
+                  String number = f[2];
+                  if (!number.matches("\\+?[0-9]{7,15}") || f[1].equals(lastId)) return;
+                  long now = SystemClock.elapsedRealtime();
+                  if (last != 0 && now - last < 5000) return;
+                  try {
+                      if (getSystemService(TelephonyManager.class).isEmergencyNumber(number)) return;
+                      lastId = f[1];
+                      last = now;
+                      getSystemService(TelecomManager.class).placeCall(Uri.fromParts("tel", number, null), null);
+                  } catch (RuntimeException e) {
+                      Log.e("TelBridge", "call failed", e);
+                  }
+              }
+          }
+          END
+          printf 'package dev.tel.bridge;\nfinal class Token { static final String VALUE = "%s"; }\n' "$TEL_TOKEN" > br/Token.java
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          JAR=$(ls -d "$ANDROID_HOME"/platforms/android-3[5-9]*/android.jar | sort -V | tail -n 1)
+          javac -encoding utf-8 --release 11 -classpath "$JAR" -d br/obj br/Main.java br/Bridge.java br/Token.java
+          "$BT/d8" --min-api 30 --lib "$JAR" --output br/dex br/obj/dev/tel/bridge/*.class
+          "$BT/aapt2" link -I "$JAR" --manifest br/AndroidManifest.xml -o br/base.apk
+          (cd br/dex && zip -q ../base.apk classes.dex)
+          "$BT/zipalign" -f 4 br/base.apk br/aligned.apk
+          "$BT/apksigner" sign --ks debug.keystore --ks-pass pass:android --key-pass pass:android \
+            --out out/TelBridge.apk br/aligned.apk
+
       - uses: actions/upload-artifact@v7
         with:
           name: iDroid-tel
-          path: out/iDroid-tel.apk
+          path: out/*.apk
           if-no-files-found: error

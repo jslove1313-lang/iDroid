@@ -166,8 +166,10 @@ jobs:
                '#include "log.h"\n\n#include <arpa/inet.h>\n#include <netinet/in.h>\n#include <sys/socket.h>\n')
           edit('kernel/log.cpp', '  g_tel = tel_program(base);\n',
                '  g_tel = tel_program(base);\n  g_commcenter = strcmp(base, "CommCenter") == 0;\n')
-          line = 'if (m > 0 && !copy_in(t, reinterpret_cast<uint64_t>(part.iov_base), m)) break;\n'
-          edit('kernel/bsd.cpp', line, line + '          t[m] = 0;\n          tel_dial_line(t);\n')
+          # Hooked where the kernel formats its own log line, not in bsd.cpp (differs per release).
+          fmt = 'int n = vsnprintf(buf, sizeof buf - 1, fmt, ap);\n  if (n < 0) return;\n'
+          edit('kernel/log.cpp', fmt,
+               fmt + '  if (n > 15 && strncmp(buf, "  writev fd ", 12) == 0) tel_dial_line(buf + 15);\n')
           assert not missing, missing
           EOF
           git -C src diff

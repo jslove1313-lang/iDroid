@@ -76,7 +76,8 @@ jobs:
           bool tel_program(const char* path) {
             const char* base = strrchr(path, '/');
             base = base ? base + 1 : path;
-            for (const char* n : {"CommCenter", "callservicesd", "InCallService", "MobilePhone", "MobileSMS", "imagent"})
+            static const char* const kNames[] = {"CommCenter", "callservicesd", "InCallService", "MobilePhone", "MobileSMS", "imagent"};
+            for (const char* n : kNames)
               if (strcmp(base, n) == 0) return true;
             return false;
           }

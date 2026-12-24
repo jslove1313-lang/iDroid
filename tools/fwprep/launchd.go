@@ -19,7 +19,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v40\n"
+const launchdPruneVersion = "p1-2-v40-tel1\n"
 
 // Daemons backed by the App cryptex (141-08824-252.dmg). When a root lacks
 // private/preboot/Cryptexes/App (e.g. an older root booting offline before backfill, or a
@@ -172,9 +172,6 @@ var launchdDisabledLabels = []string{
 	"com.apple.milod",
 
 	// Cellular / Telephony / FaceTime / iMessage / Voicemail.
-	"com.apple.CommCenter",
-	"com.apple.CommCenterMobileHelper",
-	"com.apple.telephonyutilities.callservicesd",
 	"com.apple.callverificationd",
 	"com.apple.voicemail.vmd",
 	"com.apple.safetyalertsd",
@@ -425,6 +422,10 @@ var launchdReenabledLabels = append([]string{
 	// through their Mach services. They need no eager startup (#3820).
 	"com.apple.deviceconfigurationd",
 	"com.apple.DeviceConfigurationAgent",
+	// Experiment: the telephony daemons behind the Phone and Messages apps.
+	"com.apple.CommCenter",
+	"com.apple.CommCenterMobileHelper",
+	"com.apple.telephonyutilities.callservicesd",
 }, accountServiceLabels...)
 
 // Poster (wallpaper) AppExtensions removed from launchd.plist's AppExtensions table. None:

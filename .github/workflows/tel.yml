@@ -33,11 +33,21 @@ jobs:
           python3 - <<'EOF'
           import re
 
-          def edit(path, old, new):
-              path = 'src/' + path
-              text = open(path, encoding='utf-8').read()
-              assert text.count(old) == 1, (path, old)
-              open(path, 'w', encoding='utf-8').write(text.replace(old, new))
+          missing = []
+
+          def edit(path, old, new, required=True):
+              full = 'src/' + path
+              text = open(full, encoding='utf-8').read()
+              if text.count(old) != 1:
+                  print('SKIP' if not required else 'MISSING', path, text.count(old), old.splitlines()[0])
+                  key = old.split('(')[0].strip() if 'kTrap' not in old else 'kTrap'
+                  for no, line in enumerate(text.splitlines(), 1):
+                      if key and key in line:
+                          print(f'    {no}: {line.strip()}')
+                  if required:
+                      missing.append(path)
+                  return
+              open(full, 'w', encoding='utf-8').write(text.replace(old, new))
 
           # 1. telephony daemons
           p = 'src/tools/fwprep/launchd.go'
@@ -76,9 +86,9 @@ jobs:
             if (g_tel) logf("TEL exec %s pid %d", base, static_cast<int>(getpid()));
           ''')
           edit('kernel/bsd.cpp', 'if (!guarded && log_on(Log::kTrap) && len < 1024) {',
-               'if (!guarded && (log_on(Log::kTrap) || (g_tel && (fd == 1 || fd == 2))) && len < 1024) {')
+               'if (!guarded && (log_on(Log::kTrap) || (g_tel && (fd == 1 || fd == 2))) && len < 1024) {', required=False)
           edit('kernel/bsd.cpp', 'if (!guarded && log_on(Log::kTrap) && (fd == 1 || fd == 2)) {',
-               'if (!guarded && (log_on(Log::kTrap) || g_tel) && (fd == 1 || fd == 2)) {')
+               'if (!guarded && (log_on(Log::kTrap) || g_tel) && (fd == 1 || fd == 2)) {', required=False)
           edit('kernel/ipc.cpp', '''  if (log_on(Log::kTrap)) {
               char hex[3 * 96 + 1] = {};''', '''  if (g_tel) {
               // Readable strings of each received message (XPC keys, selectors, values).
@@ -104,6 +114,7 @@ jobs:
           edit('kernel/proc.cpp', '  if (g_panel_env) out[n++] = g_panel_env;\n',
                '  if (tel_program(gpath) && n < 16) out[n++] = "OS_ACTIVITY_DT_MODE=1";\n'
                '  if (g_panel_env) out[n++] = g_panel_env;\n')
+          assert not missing, missing
           EOF
           git -C src diff
 

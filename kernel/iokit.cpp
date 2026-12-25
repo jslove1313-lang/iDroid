@@ -2205,7 +2205,7 @@ void service_changed(int node, bool attached) {
 // Forward a host SIM-state transition to clients that registered general interest
 // in the synthetic AppleBaseband service. This is a standard IOKit property-change
 // notification; it does not claim that modem initialization or SIM registration succeeded.
-void cellular_state_changed(uint32_t generation) {
+void cellular_state_changed_impl(uint32_t generation) {
   std::lock_guard<std::mutex> hold(g_iter_lock);
   size_t delivered = 0;
   std::erase_if(g_interest, [&](Interest& c) {
@@ -3217,6 +3217,11 @@ void swap_end(Swap swap) {
 
 extern std::mutex g_hid_lock;  // (input, below)
 }  // namespace
+
+// Public entry point called by the cellular host-link report path.
+void cellular_state_changed(uint32_t generation) {
+  cellular_state_changed_impl(generation);
+}
 
 // Most cursor swaps change only the position. Compare the visible rows in
 // their native layout: an IOSurface can be reused and redrawn in place, and

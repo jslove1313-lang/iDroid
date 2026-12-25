@@ -1562,6 +1562,31 @@ void load() {
     g_nodes[car.parent].children.push_back(g_car_touch.node);
     g_nodes.push_back(std::move(car));
   }
+  // Discovery-only service in this experimental branch. No device-tree modem,
+  // no successful open or fabricated modem replies.
+  if (identity::phone()) {
+    int parent = -1;
+    uint64_t top = 0;
+    bool exists = false;
+    for (size_t i = 0; i < g_nodes.size(); ++i) {
+      if (g_nodes[i].cls == "IOResources") parent = static_cast<int>(i);
+      if (g_nodes[i].cls == "AppleBaseband") exists = true;
+      top = std::max(top, g_nodes[i].id);
+    }
+    if (parent >= 0 && !exists) {
+      Node n;
+      n.name = "baseband";
+      n.cls = "AppleBaseband";
+      n.chain = {"AppleBaseband", "IOService", "IORegistryEntry", "OSObject"};
+      n.id = top + 1;
+      n.planes = 1;
+      n.props.t = Value::kDict;
+      n.parent = parent;
+      g_nodes[parent].children.push_back(static_cast<int>(g_nodes.size()));
+      g_nodes.push_back(std::move(n));
+      ::idroid::logf("idroid-telephony: discovery-only AppleBaseband service published");
+    }
+  }
   add_package_services();  // last: a class of the system's own is never a package's
   ILOG(kLoad, "IOKit registry: %zu nodes", g_nodes.size());
 }
@@ -6017,6 +6042,12 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       if (!need_node()) return true;
       uint32_t type = rd.u32();
       ILOG(kMissing, "IOServiceOpen %s type %u", g_nodes[node].cls.c_str(), type);
+      if (g_nodes[node].cls == "AppleBaseband") {
+        ::idroid::logf("idroid-telephony: AppleBaseband open type=%u pid=%d unsupported",
+                       type, proc::self_pid());
+        out.ret = kIOReturnUnsupported;
+        return true;
+      }
       if (conforms(g_nodes[node], gpu::kServiceClass) && type == gpu::kEventClient) {
         // A shared event's port: no connection of this process's, an object every process
         // that is handed it reads the same.

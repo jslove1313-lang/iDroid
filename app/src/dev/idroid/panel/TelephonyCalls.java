@@ -66,5 +66,9 @@ final class TelephonyCalls {
         } catch (RuntimeException e) { return false; }
     }
 
+    static Map<Integer, Call> snapshot() {
+        return new LinkedHashMap<>(calls);
+    }
+
     private TelephonyCalls() {}
 }

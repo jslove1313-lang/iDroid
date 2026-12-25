@@ -282,8 +282,16 @@ final class BatteryLink {
                     if (number.matches("[+]?[0-9]{7,15}"))
                         new android.os.Handler(android.os.Looper.getMainLooper()).post(
                                 () -> {
-                                    if (sms) CallBridge.openMessages(app, number);
-                                    else CallBridge.openDialer(app, number);
+                                    // Ignore commands queued by a previous guest connection.
+                                    synchronized (lock) {
+                                        if (socket != s) return;
+                                    }
+                                    if (Device.current(app) != Device.PHONE) return;
+                                    android.util.Log.i("iDroidTelephony", sms
+                                            ? "Guest SMS request received" : "Guest dial request received");
+                                    boolean submitted = sms ? CallBridge.openMessages(app, number)
+                                            : CallBridge.openDialer(app, number);
+                                    android.util.Log.i("iDroidTelephony", "Guest request submitted=" + submitted);
                                 });
                 }
             } catch (IOException ignored) {

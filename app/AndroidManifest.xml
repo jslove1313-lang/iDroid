@@ -80,6 +80,7 @@
             android:theme="@style/Theme.Idroid"
             android:taskAffinity="dev.idroid.panel.settings"
             android:screenOrientation="portrait" />
+        <activity android:name=".InCallActivity" android:exported="false" android:launchMode="singleTop" />
         <activity android:name=".DialerActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.DIAL" />
@@ -133,7 +134,7 @@
             android:name=".TelephonyInCallService"
             android:exported="true"
             android:permission="android.permission.BIND_INCALL_SERVICE">
-            <meta-data android:name="android.telecom.IN_CALL_SERVICE_UI" android:value="false" />
+            <meta-data android:name="android.telecom.IN_CALL_SERVICE_UI" android:value="true" />
             <intent-filter>
                 <action android:name="android.telecom.InCallService" />
             </intent-filter>

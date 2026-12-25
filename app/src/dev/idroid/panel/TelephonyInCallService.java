@@ -17,6 +17,11 @@ public final class TelephonyInCallService extends InCallService {
     @Override public void onCallAdded(Call call) {
         super.onCallAdded(call);
         TelephonyCalls.add(call);
+        android.content.Intent ui = new android.content.Intent(this, InCallActivity.class);
+        ui.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK | android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        try { startActivity(ui); } catch (RuntimeException e) {
+            android.util.Log.w("iDroidTelephony", "Unable to open call controls", e);
+        }
     }
 
     @Override public void onCallRemoved(Call call) {

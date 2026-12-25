@@ -5489,6 +5489,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
     if (node < 0) { out.ret = kIOReturnBadArgument; return false; }
     return true;
   };
+  if ((conn && g_nodes[conn->node].cls == "AppleBaseband") ||
+      (node >= 0 && g_nodes[node].cls == "AppleBaseband")) {
+    ::idroid::logf("idroid-telephony: AppleBaseband RPC id=%u pid=%d ports=%zu",
+                   unsigned(rq.id), proc::self_pid(), static_cast<size_t>(rq.nports));
+  }
   switch (rq.id) {
     case 2877: {  // io_server_version
       out.u64(0x0000000013480000ull);
@@ -6105,6 +6110,10 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         hostlink::start();
       }
       out.ports.push_back(ipc::kobject_port(Kobj::kIoConnect, opened));
+      if (g_nodes[node].cls == "AppleBaseband") {
+        ::idroid::logf("idroid-telephony: AppleBaseband open reply port=%u connection=%llu",
+                       unsigned(out.ports.back()), (unsigned long long)opened);
+      }
       out.u32(0);  // result
       return true;
     }

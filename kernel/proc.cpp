@@ -1474,6 +1474,8 @@ static void publish_dyld(const loader::Image& dyld, bool notify_exec) {
 
   trap::end_open_exec();
   ILOG(kLoad, "exec %s: fd0 %s", resolved, fcntl(0, F_GETFD) >= 0 ? "open" : "closed");
+  if (strstr(resolved, "/CommCenter") || strstr(resolved, "/callservicesd") || strstr(resolved, "/MobilePhone") || strstr(resolved, "/MobileSMS"))
+    ::idroid::logf("idroid-telephony: exec image %s", resolved);
   bsd_aio::reset();
   iosurface::reset();
   gpu::reset();
@@ -2877,6 +2879,8 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
     // XNU spawns the child and ignores a failed pid copyout rather than faulting or failing after launch.
     if (a[0]) (void)trap::copy_out(a[0], &pid, 4);
     ILOG(kTrap, "  posix_spawn %s -> pid %d (host %d, task %d)", gpath, pid, host, slot);
+    if (strstr(gpath, "/CommCenter") || strstr(gpath, "/callservicesd") || strstr(gpath, "/MobilePhone") || strstr(gpath, "/MobileSMS"))
+      ::idroid::logf("idroid-telephony: spawn %s pid %d", gpath, pid);
     return finish(trap::Sys::ok());
   }
 

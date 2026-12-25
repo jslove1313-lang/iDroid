@@ -9,6 +9,7 @@
 
 #include "shm.h"
 #include "log.h"
+#include "iokit.h"
 
 namespace idroid::cellular {
 namespace {
@@ -98,6 +99,7 @@ void report(const Report& r) {
     ::idroid::logf("idroid-cellular: SIM state changed generation=%u sim0(status=%u,bars=%u,type=%u) sim1(status=%u,bars=%u,type=%u)",
                    generation, r.sims[0].status, r.sims[0].bars, r.sims[0].type,
                    r.sims[1].status, r.sims[1].bars, r.sims[1].type);
+    iokit::cellular_state_changed(generation);
   }
   shm::futex_wake_all(&g_shared->generation);
 }

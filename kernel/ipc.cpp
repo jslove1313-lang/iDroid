@@ -1087,6 +1087,22 @@ void enqueue(uint32_t id, Msg* m) {
   ILOG(kTrap, "  enqueue id %u -> port %u (recv task %d, hook task %d, in %u sets, queued %u)", m->id, id,
        p.recv_task, p.hook_task, p.nsets, p.count);
   if (log_on(Log::kTrap)) log_message_strings(m);
+  // Telephony protocol discovery: record only message metadata, never phone numbers
+  // or SMS contents. Do not treat a matching string as authorization to dial.
+  if (m->body && m->body_len <= 65536) {
+    const char* keys[] = {"commitTransaction", "actionCompleted", "handleCurrentCallsChanged"};
+    for (const char* key : keys) {
+      size_t len = strlen(key);
+      for (size_t off = 0; off + len < m->body_len; ++off) {
+        if (m->body[off + len] == 0 && !memcmp(m->body + off, key, len)) {
+          logf("idroid-telephony: %s msg=%u sender=%d receiver_task=%d bytes=%u",
+               key, m->id, m->sender_pid, p.recv_task, m->body_len);
+          break;
+        }
+      }
+    }
+  }
+
   if (log_on(Log::kLoad)) {
     for (uint32_t i = 0; i < m->ndesc; ++i)
       if ((m->descs[i].type == 0 || m->descs[i].type == 4) && m->descs[i].right == R_RECEIVE)

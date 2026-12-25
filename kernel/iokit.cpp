@@ -5816,7 +5816,8 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         }
       }
       if (g_nodes[node].cls == "AppleBaseband")
-        ::idroid::logf("idroid-telephony: AppleBaseband property name=%s found=%d", nm.c_str(), int(v != nullptr));
+        ::idroid::logf("idroid-telephony: AppleBaseband property rpc=%u plane=%s name=%s options=%u found=%d",
+                       unsigned(rq.id), plane.c_str(), nm.c_str(), options, int(v != nullptr));
       // Once a process for each: the compositor asks its display for two of them (underrun,
       // IdleState) every few frames.
       if (log_on(Log::kMissing) &&
@@ -6029,6 +6030,8 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         conn->report_queue = 0;
         close_user_device(*conn);
       }
+      if (rq.id == 2816 && conn && g_nodes[conn->node].cls == "AppleBaseband")
+        ::idroid::logf("idroid-telephony: AppleBaseband connection close pid=%d", proc::self_pid());
       if (rq.id == 2816 && conn) {
         auto& cn = *conn;
         if (g_nodes[cn.node].hotplug()) {

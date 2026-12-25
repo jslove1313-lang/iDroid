@@ -5626,6 +5626,19 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         out.ret = kIOReturnBadArgument;
         return true;
       }
+      if (node >= 0 && g_nodes[node].cls == "AppleBaseband") {
+        ::idroid::logf("idroid-telephony: AppleBaseband interest type=%s", type.c_str());
+        if (type != "IOGeneralInterest") { out.ret = kIOReturnUnsupported; return true; }
+        std::lock_guard<std::mutex> hold(g_iter_lock);
+        out.reply_notifier = ipc::io_interest_create(rq.ports[0], rq.kobj_data);
+        if (!out.reply_notifier) { out.ret = kIOReturnBadArgument; return true; }
+        Interest c{out.reply_notifier, node, {12, 160, {}}};
+        memcpy(c.header.refs, refs, sizeof refs);
+        g_interest.push_back(c);
+        out.ports.push_back(0);
+        ::idroid::logf("idroid-telephony: AppleBaseband interest registered");
+        return true;
+      }
       if (node >= 0 && g_nodes[node].hotplug() && type == "IOGeneralInterest") {
         std::lock_guard<std::mutex> hold(g_iter_lock);
         if (!current_input(g_nodes[node], rq.kobj_data >> 32)) { out.ret = kIOReturnNoDevice; return true; }
@@ -5794,6 +5807,8 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
           }
         }
       }
+      if (g_nodes[node].cls == "AppleBaseband")
+        ::idroid::logf("idroid-telephony: AppleBaseband property name=%s found=%d", nm.c_str(), int(v != nullptr));
       // Once a process for each: the compositor asks its display for two of them (underrun,
       // IdleState) every few frames.
       if (log_on(Log::kMissing) &&

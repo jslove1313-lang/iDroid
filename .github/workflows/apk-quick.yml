@@ -5,6 +5,9 @@ name: APK Quick Build
 # Reuse the upstream GPU host, Metal bundles and Vulkan driver as a matched set.
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - idroid-plus/baseband-probe
 
 permissions:
   contents: read

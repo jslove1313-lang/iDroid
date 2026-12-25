@@ -823,7 +823,9 @@ void* battery_main(void*) {
       while (true) {
         char number[17]{};
         if (cellular::take_dial(number)) {
-          if (!send_dial_request(number)) break;
+          const bool sent = send_dial_request(number);
+          ::idroid::logf("idroid-telephony: guest dial transport sent=%d", int(sent));
+          if (!sent) break;
         }
         if (cellular::take_sms(number)) {
           if (!send_sms_request(number)) break;

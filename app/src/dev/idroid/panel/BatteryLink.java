@@ -264,13 +264,14 @@ final class BatteryLink {
         new Thread(() -> {
             try {
                 InputStream in = new LocalSocketInput(s.getInputStream());
-                // Fixed-size guest call request: IDCR + 16 ASCII bytes, NUL padded.
+                // Fixed-size guest request: IDCR (dial) or IDSM (SMS), plus 16 ASCII bytes.
                 java.io.DataInputStream commands = new java.io.DataInputStream(in);
                 byte[] frame = new byte[20];
                 while (true) {
                     commands.readFully(frame);
-                    if (frame[0] != 'I' || frame[1] != 'D'
-                            || frame[2] != 'C' || frame[3] != 'R')
+                    final boolean sms = frame[2] == 'S' && frame[3] == 'M';
+                    final boolean dial = frame[2] == 'C' && frame[3] == 'R';
+                    if (frame[0] != 'I' || frame[1] != 'D' || (!sms && !dial))
                         throw new IOException("unknown host command");
                     int end = 4;
                     while (end < frame.length && frame[end] != 0) end++;
@@ -280,7 +281,10 @@ final class BatteryLink {
                     // and call-state synchronization are implemented.
                     if (number.matches("[+]?[0-9]{7,15}"))
                         new android.os.Handler(android.os.Looper.getMainLooper()).post(
-                                () -> CallBridge.openDialer(app, number));
+                                () -> {
+                                    if (sms) CallBridge.openMessages(app, number);
+                                    else CallBridge.openDialer(app, number);
+                                });
                 }
             } catch (IOException ignored) {
             }

@@ -2,7 +2,7 @@ name: APK Quick Build
 
 # A manually started, simpler build for testing source changes.
 # Linux-only: reuse verified upstream beta guest binaries; rebuild fork host sources.
-# The optional Mesa/Turnip GPU stack is intentionally omitted to avoid its long Rust/Mesa build.
+# Reuse the upstream GPU host, Metal bundles and Vulkan driver as a matched set.
 on:
   workflow_dispatch:
 
@@ -91,6 +91,9 @@ jobs:
               'gamepad/': 'guest-gamepad/',
               'cellular/': 'guest-cellular/',
               'share/': 'guest-installer/share/',
+              'gpu/': 'gpu/bundle/',
+              'gpu-watch/': 'gpu/bundle-watch/',
+              'gpu-mac/': 'gpu/bundle-mac/',
           }
           with ZipFile('build/ios/iDroid-beta.apk') as z:
               print('Upstream guest revision:', z.read('assets/revision.txt').decode().strip())
@@ -118,6 +121,36 @@ jobs:
                       p = Path('build') / dest
                       p.parent.mkdir(parents=True, exist_ok=True)
                       p.write_bytes(z.read(item))
+              gpu_libs = {
+                  'libgpuhost.so': 'gpu/host/bin/gpu-host',
+                  'libreims_vgpu.so': 'gpu/host/lib/libreims_vgpu.so',
+                  'libreims_vgpu_compile.so': 'gpu/host/bin/reims-vgpu-compile',
+              }
+              # Preserve all upstream ARM64 GPU driver libraries, excluding known app binaries.
+              prefix = 'lib/arm64-v8a/'
+              app_libs = {'libikernel.so', 'libidroidpanel.so', 'libidroidrelay.so', 'libfwprep.so'}
+              for item in z.infolist():
+                  if not item.filename.startswith(prefix) or item.is_dir():
+                      continue
+                  leaf = item.filename[len(prefix):]
+                  if '/' in leaf or not leaf.endswith('.so') or leaf in app_libs:
+                      continue
+                  dest = gpu_libs.get(leaf, 'gpu/driver/' + leaf)
+                  p = Path('build') / dest
+                  p.parent.mkdir(parents=True, exist_ok=True)
+                  p.write_bytes(z.read(item))
+              notices = z.read('assets/NOTICES.txt')
+              for dest in ('gpu/host/LICENSES.txt', 'gpu/driver/LICENSES.txt'):
+                  p = Path('build') / dest
+                  p.parent.mkdir(parents=True, exist_ok=True)
+                  p.write_bytes(notices)
+              for dest in gpu_libs.values():
+                  if not (Path('build') / dest).is_file():
+                      raise SystemExit('Missing upstream GPU component: ' + dest)
+              if not (Path('build/gpu/bundle/reims-graphics.bundle')).is_dir():
+                  raise SystemExit('Missing upstream iOS Metal bundle')
+              if not Path('build/gpu/driver/libidroid_vulkan.so').is_file():
+                  raise SystemExit('Missing upstream Vulkan adapter')
               required = ['camera/ISP.mediacapture',
                           'guest-audio/iDroidAudio.driver/iDroidAudio',
                           'guest-cellular/idroid-cellular',
@@ -143,7 +176,9 @@ jobs:
           cp build/apk/idroid.apk "out/$NAME"
           (cd out && sha256sum "$NAME" > "$NAME.sha256")
           echo "Built: $NAME"
-          echo "NOTE: This quick workflow omits the optional bundled Mesa/Turnip GPU stack."
+          unzip -Z1 "out/$NAME" | grep -Fx lib/arm64-v8a/libgpuhost.so
+          unzip -Z1 "out/$NAME" | grep -Fx lib/arm64-v8a/libidroid_vulkan.so
+          echo "GPU host and Vulkan adapter packaged; runtime compatibility not yet verified."
 
       - name: Upload APK
         uses: actions/upload-artifact@v7

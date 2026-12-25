@@ -1,0 +1,164 @@
+name: APK Quick Build
+
+# A manually started, simpler build for testing source changes.
+# It builds the Xcode-only guest components on macOS, then packages the APK on Linux.
+# The optional Mesa/Turnip GPU stack is intentionally omitted to avoid its long Rust/Mesa build.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  XCODE_VERSION: "27.2"
+  NDK_VERSION: "29.0.14206865"
+
+jobs:
+  guest:
+    name: Build iOS guest components
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Select Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
+          test -d "$DEVELOPER_DIR" || {
+            echo "::error::Xcode ${XCODE_VERSION} is not installed on this runner."
+            ls -1 /Applications | grep -i Xcode || true
+            exit 1
+          }
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          DEVELOPER_DIR="$DEVELOPER_DIR" xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build guest components
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/build-camera.sh
+          scripts/build-airplay.sh
+          scripts/build-audio.sh
+          scripts/build-gamepad.sh
+          scripts/build-installer.sh
+          scripts/build-dns.sh
+          scripts/build-location.sh
+          scripts/build-cellular.sh
+
+      - name: Verify and pack guest components
+        shell: bash
+        run: |
+          set -euo pipefail
+          required=(
+            build/camera
+            build/guest-airplay
+            build/guest-audio
+            build/guest-audio-mac
+            build/guest-gamepad
+            build/guest-installer
+            build/guest-dns
+            build/guest-location
+            build/guest-cellular
+          )
+          for path in "${required[@]}"; do
+            test -d "$path" || {
+              echo "::error::Required build output is missing: $path"
+              exit 1
+            }
+          done
+          mkdir -p build/ios
+          tar -cf build/ios/ios.tar -C build \
+            camera guest-airplay guest-audio guest-audio-mac guest-gamepad \
+            guest-installer guest-dns guest-location guest-cellular
+          tar -tf build/ios/ios.tar | head -80
+
+      - name: Upload guest components
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-guest-components
+          path: build/ios/ios.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  apk:
+    name: Package Android APK
+    needs: guest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK and NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          test -f "$ANDROID_HOME/platforms/android-37.0/android.jar"
+          test -x "$ANDROID_HOME/ndk/${NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang"
+
+      - name: Install native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build zip
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: tools/fwprep/go.mod
+          cache-dependency-path: tools/fwprep/go.sum
+
+      - name: Download guest components
+        uses: actions/download-artifact@v8
+        with:
+          name: ios-guest-components
+          path: build/ios
+
+      - name: Unpack guest components
+        run: |
+          set -euo pipefail
+          tar -xf build/ios/ios.tar -C build
+
+      - name: Build ikernel
+        run: scripts/build.sh
+
+      - name: Build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          scripts/build-apk.sh 2>&1 | tee build/apk-quick.log
+          test -s build/apk/idroid.apk
+          mkdir -p out
+          NAME="iDroid-quick-${GITHUB_SHA:0:7}.apk"
+          cp build/apk/idroid.apk "out/$NAME"
+          (cd out && sha256sum "$NAME" > "$NAME.sha256")
+          echo "Built: $NAME"
+          echo "NOTE: This quick workflow omits the optional bundled Mesa/Turnip GPU stack."
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: iDroid-quick-apk
+          path: out/
+          if-no-files-found: error
+          retention-days: 14

@@ -203,6 +203,9 @@ void set_input_sink(InputSink sink);
 // gauge has its first reading before the processes that read it start. Readings go to
 // kernel/battery.h.
 bool serve_battery(const char* path);
+// Server-to-client: 20 bytes, ASCII IDCR followed by a NUL-padded phone number.
+// Only callable in the battery listener owner; true means sent, not called.
+bool send_dial_request(const char* number);
 void battery_before_fork();
 void battery_after_fork(bool child);
 

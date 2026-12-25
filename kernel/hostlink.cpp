@@ -1609,6 +1609,28 @@ bool serve_battery(const char* path) {
   return true;
 }
 
+// Send a single dial request from the host-link owner (launchd).
+// This is transport only: a verified guest telephony handler must call it.
+bool send_dial_request(const char* number) {
+  if (!number) return false;
+  size_t len = strlen(number);
+  size_t start = number[0] == '+' ? 1 : 0;
+  if (len < start + 7 || len > start + 15) return false;
+  for (size_t i = start; i < len; ++i)
+    if (number[i] < '0' || number[i] > '9') return false;
+  uint8_t frame[20] = {'I', 'D', 'C', 'R'};
+  memcpy(frame + 4, number, len);
+  std::lock_guard<std::mutex> hold(g_battery_fds_lock);
+  if (g_battery_client < 0) return false;
+  ucred peer{};
+  socklen_t peer_len = sizeof peer;
+  if (getsockopt(g_battery_client, SOL_SOCKET, SO_PEERCRED, &peer, &peer_len) != 0
+      || peer.uid != getuid()) return false;
+  ssize_t sent = send(g_battery_client, frame, sizeof frame, MSG_NOSIGNAL | MSG_DONTWAIT);
+  if (sent > 0 && sent != sizeof frame) shutdown(g_battery_client, SHUT_RDWR);
+  return sent == sizeof frame;
+}
+
 void battery_before_fork() { g_battery_fds_lock.lock(); }
 
 void battery_after_fork(bool child) {

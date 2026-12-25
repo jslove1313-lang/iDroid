@@ -1922,6 +1922,28 @@ public final class SettingsActivity extends Activity {
         ui.footer(g, getString(current.ios() ? R.string.settings_language_guest_note : R.string.settings_language_note));
     }
 
+    private void testTelephonyBridge(boolean sms) {
+        EditText number = new EditText(this);
+        number.setSingleLine(true);
+        number.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        number.setHint("Phone number");
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(sms ? "SMS bridge test" : "Call bridge test")
+                .setMessage("Opens the Android app for confirmation. No automatic call or SMS.")
+                .setView(number)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    String value = number.getText().toString();
+                    boolean opened = sms ? CallBridge.openMessages(this, value)
+                            : CallBridge.openDialer(this, value);
+                    android.util.Log.i("iDroidTelephony", (sms ? "SMS" : "Call")
+                            + " direct bridge test: " + (opened ? "intent submitted" : "failed"));
+                    android.widget.Toast.makeText(this,
+                            opened ? "Android intent submitted" : "Bridge failed: check number and Android app",
+                            android.widget.Toast.LENGTH_LONG).show();
+                }).show();
+    }
+
     private void support() {
         title.setText(R.string.settings_cat_support);
         Device current = Device.current(this);
@@ -1940,6 +1962,10 @@ public final class SettingsActivity extends Activity {
             rebuildIcons = ui.switchRow(g, getString(R.string.rebuild_icons), getString(R.string.rebuild_icons_detail),
                     prefs.getBoolean(key, false),
                     (button, checked) -> prefs.edit().putBoolean(key, checked).apply());
+        }
+        if (CellularLink.supported(this)) {
+            row(g, "Call bridge test", "Open Android dialer", v -> testTelephonyBridge(false));
+            row(g, "SMS bridge test", "Open Android messages", v -> testTelephonyBridge(true));
         }
         row(g, getString(R.string.diag_title), null, v -> diagnostics.show(this));
         row(g, getString(R.string.exit_title), getString(R.string.exit_detail), v -> ExitReport.preview(this));

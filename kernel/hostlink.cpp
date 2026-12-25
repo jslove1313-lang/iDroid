@@ -821,6 +821,15 @@ void* battery_main(void*) {
       uint8_t record[4 + sizeof(cellular::Report)];
       size_t have = 0, need = 4;
       while (true) {
+        char number[17]{};
+        if (cellular::take_dial(number)) {
+          if (!send_dial_request(number)) break;
+        }
+        pollfd input{fd, POLLIN, 0};
+        int available = poll(&input, 1, 100);
+        if (available == 0) continue;
+        if (available < 0 && errno == EINTR) continue;
+        if (available < 0 || !(input.revents & POLLIN)) break;
         ssize_t r = recv(fd, record + have, need - have, 0);
         if (r < 0 && errno == EINTR) continue;
         if (r <= 0) break;

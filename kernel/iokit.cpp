@@ -1563,7 +1563,7 @@ void load() {
     g_nodes.push_back(std::move(car));
   }
   // Discovery-only service in this experimental branch. No device-tree modem,
-  // no successful open or fabricated modem replies.
+  // type-0 discovery connection only; no fabricated modem replies.
   if (identity::phone()) {
     int parent = -1;
     uint64_t top = 0;
@@ -6043,10 +6043,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       uint32_t type = rd.u32();
       ILOG(kMissing, "IOServiceOpen %s type %u", g_nodes[node].cls.c_str(), type);
       if (g_nodes[node].cls == "AppleBaseband") {
-        ::idroid::logf("idroid-telephony: AppleBaseband open type=%u pid=%d unsupported",
-                       type, proc::self_pid());
-        out.ret = kIOReturnUnsupported;
-        return true;
+        ::idroid::logf("idroid-telephony: AppleBaseband open type=%u pid=%d", type, proc::self_pid());
+        if (type != 0) {
+          out.ret = kIOReturnUnsupported;
+          return true;
+        }
       }
       if (conforms(g_nodes[node], gpu::kServiceClass) && type == gpu::kEventClient) {
         // A shared event's port: no connection of this process's, an object every process
@@ -6131,6 +6132,11 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       std::vector<uint64_t> scalars(std::min(rd.u32(), 16u));  // io_scalar_inband64_t: 16 at most
       rd.scalars(scalars);
       const Node& n = g_nodes[conn->node];
+      if (n.cls == "AppleBaseband") {
+        ::idroid::logf("idroid-telephony: AppleBaseband var_output selector=%u scalar_in=%zu", selector, scalars.size());
+        out.ret = kIOReturnUnsupported;
+        return true;
+      }
       // APFSExtendedSpaceInfo: AppleAPFSContainer's selector 8 answers a dictionary of the
       // container (by its disk's BSD name) and of each volume, as APFS.framework reads it on a
       // Mac. One host file system holds every volume: its use is all the Data volume's.
@@ -6210,6 +6216,14 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       uint64_t ool_addr = rd.u64();
       uint64_t ool_out = rd.u64();
       uint64_t ool_written = 0;
+      if (conn && g_nodes[conn->node].cls == "AppleBaseband") {
+        ::idroid::logf("idroid-telephony: AppleBaseband method selector=%u async=%d scalar_in=%u struct_in=%zu ool_in=%llu scalar_out=%u struct_out=%u ool_out=%llu",
+                       selector, int(async), input_count, inband.size(),
+                       (unsigned long long)ool_in_size, scalar_out, inband_out,
+                       (unsigned long long)ool_out);
+        out.ret = kIOReturnUnsupported;
+        return true;
+      }
       auto method_reply = [&](const void* data, uint32_t size, std::span<const uint64_t> values) {
         out.method_output(data, size, values.data(), scalar_out, ool_written);
       };

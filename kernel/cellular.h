@@ -28,6 +28,10 @@ static_assert(sizeof(Report) == 128);
 // Makes the shared state: once, before the first fork.
 void init();
 
+// One pending dial request shared across guest processes; never overwrites a pending request.
+bool queue_dial(const char* number);
+bool take_dial(char (&number)[17]);
+
 // Keeps a report from the battery link's thread and wakes the reader. Drops an invalid one.
 void report(const Report& r);
 

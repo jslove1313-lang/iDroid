@@ -5529,6 +5529,18 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       if (!parse_matching(ms, &m)) { out.ret = kIOReturnBadArgument; return true; }
       std::vector<uint64_t> found = match_all(m);
       ILOG(kMissing, "IOKit match %s -> %zu", describe(m).c_str(), found.size());
+      // Record only known hardware class/name queries, not arbitrary property values.
+      for (const char* key : {"IOProviderClass", "IONameMatch", "IOClass"}) {
+        const Value* v = m.get(key);
+        if (!v || v->t != Value::kString) continue;
+        std::string lower = v->s;
+        for (char& ch : lower) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+        if (lower.find("baseband") != std::string::npos ||
+            lower.find("modem") != std::string::npos ||
+            lower.find("telephony") != std::string::npos ||
+            lower.find("cellular") != std::string::npos)
+          ::idroid::logf("idroid-telephony: IOKit %s %s -> %zu", key, v->s.c_str(), found.size());
+      }
       if (rq.id == 2873 || rq.id == 2880) out.ports.push_back(found.empty() ? 0 : ipc::io_object_port(found[0]));
       else out.ports.push_back(ipc::kobject_port(Kobj::kIoIterator, g_iters.add(std::move(found))));
       return true;
@@ -5549,6 +5561,18 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       std::vector<uint64_t> found;
       if (header.type != 102) found = match_all(m);
       ILOG(kMissing, "IOKit notification %s %s -> %zu", type.c_str(), describe(m).c_str(), found.size());
+      // Record only known hardware class/name queries, not arbitrary property values.
+      for (const char* key : {"IOProviderClass", "IONameMatch", "IOClass"}) {
+        const Value* v = m.get(key);
+        if (!v || v->t != Value::kString) continue;
+        std::string lower = v->s;
+        for (char& ch : lower) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+        if (lower.find("baseband") != std::string::npos ||
+            lower.find("modem") != std::string::npos ||
+            lower.find("telephony") != std::string::npos ||
+            lower.find("cellular") != std::string::npos)
+          ::idroid::logf("idroid-telephony: IOKit %s %s -> %zu", key, v->s.c_str(), found.size());
+      }
       size_t index = g_iters.add(std::move(found));
       const Value* provider = m.get("IOProviderClass");
       int hid = g_keyboards[0].node >= 0 ? g_keyboards[0].node :

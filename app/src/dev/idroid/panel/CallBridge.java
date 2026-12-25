@@ -25,6 +25,20 @@ final class CallBridge {
         }
     }
 
+    /** Opens the system SMS composer; the user must review and send the message. */
+    static boolean openMessages(Context context, String number) {
+        String normalized = normalize(number);
+        if (normalized == null) return false;
+        Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", normalized, null));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            context.startActivity(intent);
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
     private static String normalize(String number) {
         if (TextUtils.isEmpty(number)) return null;
         String value = number.trim();

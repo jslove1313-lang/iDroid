@@ -445,6 +445,24 @@ Sys cellular_value(const uint64_t* a) {
   return copy_out(a[2], &v, sizeof v) ? Sys::ok() : Sys::fail(d::EFAULT_);
 }
 
+// Explicit guest-to-host request interface, not an Apple telephony ABI.
+// Only privileged guest services may submit; Android still requires user confirmation.
+Sys telephony_request(const uint64_t* a, bool sms) {
+  if (!identity::phone()) return Sys::fail(d::ENOENT_);
+  if (proc::cred().euid != 0) return Sys::fail(d::EPERM_);
+  if (a[2] || a[3] || !a[4] || a[5] < 7 || a[5] > 16)
+    return Sys::fail(d::EINVAL_);
+  char number[17]{};
+  if (!copy_in(number, a[4], a[5])) return Sys::fail(d::EFAULT_);
+  if (memchr(number, 0, a[5])) return Sys::fail(d::EINVAL_);
+  size_t start = number[0] == '+' ? 1 : 0;
+  if (a[5] < start + 7 || a[5] > start + 15) return Sys::fail(d::EINVAL_);
+  for (size_t i = start; i < a[5]; ++i)
+    if (number[i] < '0' || number[i] > '9') return Sys::fail(d::EINVAL_);
+  bool queued = sms ? cellular::queue_sms(number) : cellular::queue_dial(number);
+  return queued ? Sys::ok() : Sys::fail(d::EAGAIN_);
+}
+
 constexpr char kLocationName[] = "net.idroid.location";
 constexpr char kLocationWaitName[] = "net.idroid.location.wait";
 
@@ -898,6 +916,10 @@ Sys sysctlbyname(Ctx& c, const uint64_t* a) {
     return location_value(a, false, c.th);
   if (a[1] == sizeof(kLocationWaitName) - 1 && !memcmp(nm, kLocationWaitName, a[1]))
     return location_value(a, true, c.th);
+  if (nlen == sizeof("net.idroid.dial") - 1 && !memcmp(nm, "net.idroid.dial", nlen))
+    return telephony_request(a, false);
+  if (nlen == sizeof("net.idroid.sms") - 1 && !memcmp(nm, "net.idroid.sms", nlen))
+    return telephony_request(a, true);
   const Entry* e = by_name(nm, a[1]);
   if (!e) {
     Dyn* dv = dyn_find(nm, a[1]);

@@ -1965,6 +1965,25 @@ public final class SettingsActivity extends Activity {
         }
         if (CellularLink.supported(this)) {
             row(g, "Call bridge test", "Open Android dialer", v -> testTelephonyBridge(false));
+            row(g, "Direct call test", "Place a real call after confirmation", v -> {
+                if (checkSelfPermission(android.Manifest.permission.CALL_PHONE)
+                        != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{android.Manifest.permission.CALL_PHONE}, 7421);
+                    return;
+                }
+                EditText number = new EditText(this);
+                number.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+                new android.app.AlertDialog.Builder(this)
+                        .setTitle("Place real call")
+                        .setMessage("This will call the entered number using your mobile plan.")
+                        .setView(number)
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .setPositiveButton("Call", (dialog, which) -> {
+                            boolean sent = CallBridge.placeCall(this, number.getText().toString());
+                            android.widget.Toast.makeText(this, sent ? "Call requested" : "Call rejected",
+                                    android.widget.Toast.LENGTH_LONG).show();
+                        }).show();
+            });
             row(g, "SMS bridge test", "Open Android messages", v -> testTelephonyBridge(true));
         }
         row(g, getString(R.string.diag_title), null, v -> diagnostics.show(this));

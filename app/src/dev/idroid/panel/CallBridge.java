@@ -7,7 +7,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.text.TextUtils;
 
-/** Opens the system dialer for a user-confirmed call; never places calls directly. */
+/** Android telephony entry points. Direct calls require explicit Android permission. */
 final class CallBridge {
     private CallBridge() { }
 
@@ -35,6 +35,23 @@ final class CallBridge {
             context.startActivity(intent);
             return true;
         } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    static boolean placeCall(Context context, String number) {
+        String normalized = normalize(number);
+        if (normalized == null || android.os.Build.VERSION.SDK_INT < 29 ||
+                context.checkSelfPermission(android.Manifest.permission.CALL_PHONE)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
+        try {
+            android.telephony.TelephonyManager phone = context.getSystemService(android.telephony.TelephonyManager.class);
+            android.telecom.TelecomManager telecom = context.getSystemService(android.telecom.TelecomManager.class);
+            if (phone == null || telecom == null || phone.isEmergencyNumber(normalized)) return false;
+            telecom.placeCall(Uri.fromParts("tel", normalized, null), new android.os.Bundle());
+            return true;
+        } catch (RuntimeException e) {
+            android.util.Log.w("iDroidTelephony", "Direct call rejected: " + e.getClass().getSimpleName());
             return false;
         }
     }

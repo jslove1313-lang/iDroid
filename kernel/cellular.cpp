@@ -17,6 +17,7 @@ struct Shared {
   std::atomic<uint32_t> generation{0};  // of `latest`, and what the reader waits on
   Report latest{};
   char pending_dial[17]{};
+  char pending_sms[17]{};
 };
 Shared* g_shared = nullptr;
 
@@ -55,6 +56,28 @@ bool take_dial(char (&number)[17]) {
   if (!g_shared->pending_dial[0]) return false;
   memcpy(number, g_shared->pending_dial, sizeof number);
   memset(g_shared->pending_dial, 0, sizeof g_shared->pending_dial);
+  return true;
+}
+
+bool queue_sms(const char* number) {
+  if (!g_shared || !number) return false;
+  size_t len = strlen(number);
+  size_t start = number[0] == '+' ? 1 : 0;
+  if (len < start + 7 || len > start + 15) return false;
+  for (size_t i = start; i < len; ++i)
+    if (number[i] < '0' || number[i] > '9') return false;
+  shm::Hold hold(g_shared->lock);
+  if (g_shared->pending_sms[0]) return false;
+  memcpy(g_shared->pending_sms, number, len + 1);
+  return true;
+}
+
+bool take_sms(char (&number)[17]) {
+  if (!g_shared) return false;
+  shm::Hold hold(g_shared->lock);
+  if (!g_shared->pending_sms[0]) return false;
+  memcpy(number, g_shared->pending_sms, sizeof number);
+  memset(g_shared->pending_sms, 0, sizeof g_shared->pending_sms);
   return true;
 }
 

@@ -19,7 +19,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v40-tel2\n"
+const launchdPruneVersion = "p1-2-v40-tel3\n"
 
 // Daemons backed by the App cryptex (141-08824-252.dmg). When a root lacks
 // private/preboot/Cryptexes/App (e.g. an older root booting offline before backfill, or a
@@ -808,8 +808,12 @@ func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex, tv bool) {
 				label == "com.apple.telephonyutilities.callservicesd") &&
 				(appCryptex || !strings.HasPrefix(jobProgram(job), appCryptexPrefix)) {
 				job["RunAtLoad"] = true
+				// The guest has no physical baseband device tree. Allow these
+				// firmware jobs to attempt startup; do not fabricate modem state.
+				delete(job, "_LimitLoadToDeviceTree")
 				delete(job, "KeepAlive")
 				delete(job, "LaunchEvents")
+				fmt.Fprintf(os.Stderr, "fwprep: telephony job retained: %s (%s)\n", label, jobProgram(job))
 				continue
 			}
 			if disabled[label] || (!watch && !appCryptex && strings.HasPrefix(jobProgram(job), appCryptexPrefix)) {

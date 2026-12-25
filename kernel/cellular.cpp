@@ -8,6 +8,7 @@
 #include <new>
 
 #include "shm.h"
+#include "log.h"
 
 namespace idroid::cellular {
 namespace {
@@ -83,10 +84,20 @@ bool take_sms(char (&number)[17]) {
 
 void report(const Report& r) {
   if (!g_shared || !valid(r.sims[0]) || !valid(r.sims[1])) return;
+  uint32_t generation = 0;
+  bool changed = false;
   {
     shm::Hold hold(g_shared->lock);
+    const Report& old = g_shared->latest;
+    changed = memcmp(&old, &r, sizeof r) != 0;
     g_shared->latest = r;
-    g_shared->generation.fetch_add(1, std::memory_order_release);
+    generation = g_shared->generation.fetch_add(1, std::memory_order_release) + 1;
+  }
+  // Do not log carrier identifiers or subscriber data. Only state transitions.
+  if (changed) {
+    ::idroid::logf("idroid-cellular: SIM state changed generation=%u sim0(status=%u,bars=%u,type=%u) sim1(status=%u,bars=%u,type=%u)",
+                   generation, r.sims[0].status, r.sims[0].bars, r.sims[0].type,
+                   r.sims[1].status, r.sims[1].bars, r.sims[1].type);
   }
   shm::futex_wake_all(&g_shared->generation);
 }

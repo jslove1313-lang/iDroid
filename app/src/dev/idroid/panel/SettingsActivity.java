@@ -1964,6 +1964,8 @@ public final class SettingsActivity extends Activity {
                     (button, checked) -> prefs.edit().putBoolean(key, checked).apply());
         }
         if (CellularLink.supported(this)) {
+            row(g, "Set default phone app", "Open iDroid dialer role setup", v ->
+                    startActivity(new android.content.Intent(this, DialerActivity.class)));
             row(g, "Call bridge test", "Open Android dialer", v -> testTelephonyBridge(false));
             row(g, "Direct call test", "Place a real call after confirmation", v -> {
                 if (checkSelfPermission(android.Manifest.permission.CALL_PHONE)

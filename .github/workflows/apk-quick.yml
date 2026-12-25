@@ -1,7 +1,7 @@
 name: APK Quick Build
 
 # A manually started, simpler build for testing source changes.
-# It builds the Xcode-only guest components on macOS, then packages the APK on Linux.
+# Linux-only: reuse verified upstream beta guest binaries; rebuild fork host sources.
 # The optional Mesa/Turnip GPU stack is intentionally omitted to avoid its long Rust/Mesa build.
 on:
   workflow_dispatch:
@@ -10,82 +10,11 @@ permissions:
   contents: read
 
 env:
-  XCODE_VERSION: "27.2"
   NDK_VERSION: "29.0.14206865"
 
 jobs:
-  guest:
-    name: Build iOS guest components
-    runs-on: xcode-27
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Select Xcode
-        shell: bash
-        run: |
-          set -euo pipefail
-          DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
-          test -d "$DEVELOPER_DIR" || {
-            echo "::error::Xcode ${XCODE_VERSION} is not installed on this runner."
-            ls -1 /Applications | grep -i Xcode || true
-            exit 1
-          }
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$DEVELOPER_DIR" xcrun --sdk iphoneos --show-sdk-version
-
-      - name: Build guest components
-        shell: bash
-        run: |
-          set -euo pipefail
-          scripts/build-camera.sh
-          scripts/build-airplay.sh
-          scripts/build-audio.sh
-          scripts/build-gamepad.sh
-          scripts/build-installer.sh
-          scripts/build-dns.sh
-          scripts/build-location.sh
-          scripts/build-cellular.sh
-
-      - name: Verify and pack guest components
-        shell: bash
-        run: |
-          set -euo pipefail
-          required=(
-            build/camera
-            build/guest-airplay
-            build/guest-audio
-            build/guest-audio-mac
-            build/guest-gamepad
-            build/guest-installer
-            build/guest-dns
-            build/guest-location
-            build/guest-cellular
-          )
-          for path in "${required[@]}"; do
-            test -d "$path" || {
-              echo "::error::Required build output is missing: $path"
-              exit 1
-            }
-          done
-          mkdir -p build/ios
-          tar -cf build/ios/ios.tar -C build \
-            camera guest-airplay guest-audio guest-audio-mac guest-gamepad \
-            guest-installer guest-dns guest-location guest-cellular
-          tar -tf build/ios/ios.tar | head -80
-
-      - name: Upload guest components
-        uses: actions/upload-artifact@v7
-        with:
-          name: ios-guest-components
-          path: build/ios/ios.tar
-          if-no-files-found: error
-          retention-days: 1
-
   apk:
     name: Package Android APK
-    needs: guest
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -107,7 +36,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null
+          (set +o pipefail; yes | sdkmanager --licenses >/dev/null)
           sdkmanager \
             "platforms;android-37.0" \
             "build-tools;37.0.0" \
@@ -127,16 +56,64 @@ jobs:
           go-version-file: tools/fwprep/go.mod
           cache-dependency-path: tools/fwprep/go.sum
 
-      - name: Download guest components
-        uses: actions/download-artifact@v8
-        with:
-          name: ios-guest-components
-          path: build/ios
-
-      - name: Unpack guest components
+      - name: Reuse prebuilt iOS guest components
+        shell: bash
         run: |
           set -euo pipefail
-          tar -xf build/ios/ios.tar -C build
+          mkdir -p build/ios
+          cd build/ios
+          base=https://github.com/tiann/iDroid/releases/download/beta
+          curl --retry 3 -fsSLO "$base/iDroid-beta.apk"
+          curl --retry 3 -fsSLO "$base/iDroid-beta.apk.sha256"
+          sha256sum -c iDroid-beta.apk.sha256
+          cd ../..
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          mapping = {
+              'camera/': 'camera/',
+              'airplay/': 'guest-airplay/',
+              'audio/': 'guest-audio/',
+              'audio-mac/': 'guest-audio-mac/',
+              'gamepad/': 'guest-gamepad/',
+              'cellular/': 'guest-cellular/',
+              'share/': 'guest-installer/share/',
+          }
+          with ZipFile('build/ios/iDroid-beta.apk') as z:
+              print('Upstream guest revision:', z.read('assets/revision.txt').decode().strip())
+              for item in z.infolist():
+                  if item.is_dir() or not item.filename.startswith('assets/'):
+                      continue
+                  name = item.filename[len('assets/'):]
+                  if '..' in Path(name).parts or Path(name).is_absolute():
+                      raise ValueError(name)
+                  dest = None
+                  for prefix, target in mapping.items():
+                      if name.startswith(prefix):
+                          dest = target + name[len(prefix):]
+                          break
+                  if name.startswith('daemons/'):
+                      leaf = name.split('/')[-1]
+                      group = {'idroid-dns': 'guest-dns', 'idroid-location': 'guest-location',
+                               'idroid-camera-zoom.dylib': 'camera'}.get(leaf, 'guest-installer')
+                      dest = group + '/' + leaf
+                  if name == 'daemons-mac/idroid-dns':
+                      dest = 'guest-dns/idroid-dns-mac'
+                  if name == 'daemons-mac/idroid-mac-input':
+                      dest = 'guest-installer/idroid-mac-input'
+                  if dest:
+                      p = Path('build') / dest
+                      p.parent.mkdir(parents=True, exist_ok=True)
+                      p.write_bytes(z.read(item))
+              required = ['camera/ISP.mediacapture',
+                          'guest-audio/iDroidAudio.driver/iDroidAudio',
+                          'guest-cellular/idroid-cellular',
+                          'guest-installer/idroid-installd']
+              for name in required:
+                  if not (Path('build') / name).is_file():
+                      raise SystemExit('Missing upstream guest component: ' + name)
+          PY
+          echo "::warning::Guest binaries are from upstream beta, not rebuilt from this branch. Runtime compatibility is unverified."
 
       - name: Build ikernel
         run: scripts/build.sh

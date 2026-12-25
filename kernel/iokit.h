@@ -37,6 +37,9 @@ extern bool g_dynamic_island;
 // Includes the firmware's native island even without --dynamic-island.
 bool has_dynamic_island();
 
+// Notify interested AppleBaseband clients when the host SIM report changes.
+void cellular_state_changed(uint32_t generation);
+
 // Answers an IOKit MIG request (ids 2800..2899) sent to the main port or to an IOKit
 // object. Returns false if the routine is not one handled here.
 bool serve(mig::Kobj kind, const mig::Request& rq, mig::ReplySpec& out);

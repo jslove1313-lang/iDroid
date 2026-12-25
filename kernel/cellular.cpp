@@ -19,6 +19,10 @@ struct Shared {
   Report latest{};
   char pending_dial[17]{};
   char pending_sms[17]{};
+  std::atomic<uint32_t> calls_generation{0};
+  Calls calls{};
+  Control controls[16]{};
+  uint32_t controls_count = 0;
 };
 Shared* g_shared = nullptr;
 
@@ -116,6 +120,84 @@ bool wait(uint32_t seen, int timeout_ms, Report* out, uint32_t* generation) {
   shm::Hold hold(g_shared->lock);
   *out = g_shared->latest;
   *generation = g_shared->generation.load(std::memory_order_relaxed);
+  return true;
+}
+
+void report_calls(const Calls& r) {
+  if (!g_shared || r.offered > 1) return;
+  for (uint32_t i = 0; i < kMaxCalls; ++i) {
+    const Call& call = r.calls[i];
+    if (!call.id) {
+      if (call.state || call.number[0]) return;
+      continue;
+    }
+    if (!r.offered || call.state < kRinging || call.state > kOther) return;
+    const char* end = static_cast<const char*>(memchr(call.number, 0, sizeof call.number));
+    if (!end) return;
+    for (const char* p = call.number; p < end; ++p)
+      if ((*p < '0' || *p > '9') && !(p == call.number && *p == '+')) return;
+    for (uint32_t j = 0; j < i; ++j)
+      if (r.calls[j].id == call.id) return;
+  }
+  {
+    shm::Hold hold(g_shared->lock);
+    g_shared->calls = r;
+    // Commands for calls not offered in this snapshot must not survive it.
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < g_shared->controls_count; ++i)
+      for (const Call& call : r.calls)
+        if (call.id && call.id == g_shared->controls[i].id)
+          g_shared->controls[kept++] = g_shared->controls[i];
+    g_shared->controls_count = kept;
+    g_shared->calls_generation.fetch_add(1, std::memory_order_release);
+  }
+  shm::futex_wake_all(&g_shared->calls_generation);
+}
+
+void clear_calls() { report_calls(Calls{}); }
+
+bool wait_calls(uint32_t seen, int timeout_ms, Calls* out, uint32_t* generation) {
+  if (!g_shared) return false;
+  const int64_t deadline = boottime_ns() + int64_t{timeout_ms} * 1000000;
+  for (;;) {
+    uint32_t now = g_shared->calls_generation.load(std::memory_order_acquire);
+    if (now != 0 && now != seen) break;
+    const int64_t left = deadline - boottime_ns();
+    bool interrupted = false;
+    if (left <= 0 || !shm::wait(&g_shared->calls_generation, now, left, &interrupted) || interrupted)
+      return false;
+  }
+  shm::Hold hold(g_shared->lock);
+  *out = g_shared->calls;
+  *generation = g_shared->calls_generation.load(std::memory_order_relaxed);
+  return true;
+}
+
+bool queue_control(const Control& c) {
+  if (!g_shared || !c.id || c.reserved[0] || c.reserved[1] ||
+      c.action < kPresented || c.action > kEnd) return false;
+  shm::Hold hold(g_shared->lock);
+  if (!g_shared->calls.offered) return false;
+  for (const Call& call : g_shared->calls.calls) {
+    if (call.id != c.id) continue;
+    if (c.action == kAnswer && call.state != kRinging) return false;
+    for (uint32_t i = 0; i < g_shared->controls_count; ++i)
+      if (g_shared->controls[i].id == c.id && g_shared->controls[i].action == c.action) return true;
+    if (g_shared->controls_count == 16) return false;
+    g_shared->controls[g_shared->controls_count++] = c;
+    return true;
+  }
+  return false;
+}
+
+bool take_control(Control* c) {
+  if (!g_shared) return false;
+  shm::Hold hold(g_shared->lock);
+  if (!g_shared->controls_count) return false;
+  *c = g_shared->controls[0];
+  --g_shared->controls_count;
+  memmove(g_shared->controls, g_shared->controls + 1,
+          g_shared->controls_count * sizeof(Control));
   return true;
 }
 

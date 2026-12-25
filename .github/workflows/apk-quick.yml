@@ -1,7 +1,8 @@
 name: APK Quick Build
 
 # A manually started, simpler build for testing source changes.
-# Linux-only: reuse verified upstream beta guest binaries; rebuild fork host sources.
+# Rebuild the call UI guest on a standard hosted Mac; reuse the remaining upstream beta
+# guest binaries and rebuild the fork host sources on Linux.
 # Reuse the upstream GPU host, Metal bundles and Vulkan driver as a matched set.
 on:
   workflow_dispatch:
@@ -16,7 +17,35 @@ env:
   NDK_VERSION: "29.0.14206865"
 
 jobs:
+  cellular-guest:
+    name: Build iOS call UI guest
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Build and sign cellular daemon
+        env:
+          # Uses the public CallKit SDK, which predates iOS 27. The actual guest
+          # runtime remains the firmware version supported by the fork.
+          IOS_CELLULAR_MIN_VERSION: "18.0"
+          IDROID_CALL_UI_ONLY: "1"
+        run: |
+          set -e
+          xcrun --sdk iphoneos --show-sdk-version
+          scripts/build-cellular.sh
+          codesign --verify build/guest-cellular/idroid-callui
+          shasum -a 256 build/guest-cellular/idroid-callui
+      - name: Upload cellular guest
+        uses: actions/upload-artifact@v7
+        with:
+          name: idroid-cellular-guest
+          path: build/guest-cellular/idroid-callui
+          if-no-files-found: error
+          retention-days: 1
+
   apk:
+    needs: cellular-guest
     name: Package Android APK
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -162,7 +191,19 @@ jobs:
                   if not (Path('build') / name).is_file():
                       raise SystemExit('Missing upstream guest component: ' + name)
           PY
-          echo "::warning::Guest binaries are from upstream beta, not rebuilt from this branch. Runtime compatibility is unverified."
+          echo "::warning::Guest binaries other than the fork's call UI daemon are from upstream beta. Runtime compatibility is unverified."
+
+      - name: Install newly built iOS call UI guest
+        uses: actions/download-artifact@v8
+        with:
+          name: idroid-cellular-guest
+          path: build/guest-cellular
+
+      - name: Verify cellular guest will be packaged
+        run: |
+          test -s build/guest-cellular/idroid-cellular
+          test -s build/guest-cellular/idroid-callui
+          sha256sum build/guest-cellular/idroid-callui
 
       - name: Build ikernel
         run: scripts/build.sh
@@ -195,6 +236,8 @@ jobs:
           (cd out && sha256sum "$NAME" > "$NAME.sha256")
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "out/$NAME" | tee "out/$NAME.signing.txt"
           echo "Built: $NAME"
+          # Fail rather than publish an APK containing the old upstream cellular daemon.
+          unzip -p "out/$NAME" assets/cellular/idroid-callui | cmp - build/guest-cellular/idroid-callui
           unzip -Z1 "out/$NAME" | grep -Fx lib/arm64-v8a/libgpuhost.so
           unzip -Z1 "out/$NAME" | grep -Fx lib/arm64-v8a/libidroid_vulkan.so
           echo "GPU host and Vulkan adapter packaged; runtime compatibility not yet verified."

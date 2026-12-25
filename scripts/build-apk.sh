@@ -238,6 +238,9 @@ done
 if [ -f build/guest-cellular/idroid-cellular ]; then
   mkdir -p "$O/assets/cellular"
   cp build/guest-cellular/idroid-cellular "$O/assets/cellular/"
+  if [ -f build/guest-cellular/idroid-callui ]; then
+    cp build/guest-cellular/idroid-callui "$O/assets/cellular/"
+  fi
   (cd "$O" && zip -q -r base.apk assets/cellular)
 else
   echo "build-apk.sh: no build/guest-cellular/idroid-cellular"

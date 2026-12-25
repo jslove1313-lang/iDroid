@@ -554,12 +554,22 @@ final class GuestFiles {
     private static void cellular(Context c, File root) {
         boolean on = CellularLink.optedIn(c);
         File daemon = new File(root, "usr/libexec/idroid-cellular");
+        File callUI = new File(root, "usr/libexec/idroid-callui");
         // SpringBoard keeps what the daemon published, and would show it again before there is
         // anything newer, or for good once the daemon is gone.
         if (on || daemon.exists())
             new File(root, "private/var/mobile/Library/SpringBoard/StatusBarOverrides.archive").delete();
-        if (on) copyCached(c, "assets/cellular/", daemon.getParentFile());
-        else daemon.delete();
+        if (on) {
+            copyCached(c, "assets/cellular/", daemon.getParentFile());
+            // Downgrading to an older APK must not leave an incompatible call UI daemon.
+            try (java.io.InputStream ignored = c.getAssets().open("cellular/idroid-callui")) {
+            } catch (IOException missing) {
+                callUI.delete();
+            }
+        } else {
+            daemon.delete();
+            callUI.delete();
+        }
     }
 
     /** Same as {@link #copy(Context, String, File)} with a persistent fingerprint stamp for stable destinations. */

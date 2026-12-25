@@ -1148,6 +1148,7 @@ public final class MainActivity extends Activity {
     @Override
     public void onPictureInPictureModeChanged(boolean small, android.content.res.Configuration config) {
         super.onPictureInPictureModeChanged(small, config);
+        TelephonyCalls.setGuestForeground(this, resumed && !small);
         // 画中画和窗口焦点回调的顺序因系统而异，缩小时立即停止采集。
         if (mic != null) mic.focus(!small && resumed && hasWindowFocus());
         bluetooth.focus(resumed && hasWindowFocus() && !small);
@@ -1235,6 +1236,7 @@ public final class MainActivity extends Activity {
             return;
         }
         resumed = true;
+        TelephonyCalls.setGuestForeground(this, !isInPictureInPictureMode());
         refreshPowerState();
         bluetooth.focus(hasWindowFocus() && !isInPictureInPictureMode());
         syncGuestDisplay();
@@ -1277,6 +1279,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onPause() {
         resumed = false;
+        TelephonyCalls.setGuestForeground(this, false);
         pinAttemptedThisResume = false;
         bluetooth.focus(false);
         returnKey.cancel();

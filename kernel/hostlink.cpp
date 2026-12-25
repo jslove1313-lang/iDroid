@@ -818,6 +818,7 @@ void* battery_main(void*) {
       // Each record is its magic, then a body whose size the magic gives.
       static_assert(sizeof(cellular::Report) >= sizeof(sensors::Report));
       static_assert(sizeof(cellular::Report) >= sizeof(battery::Report));
+      static_assert(sizeof(cellular::Report) >= sizeof(cellular::Calls));
       uint8_t record[4 + sizeof(cellular::Report)];
       size_t have = 0, need = 4;
       while (true) {
@@ -829,6 +830,15 @@ void* battery_main(void*) {
         }
         if (cellular::take_sms(number)) {
           if (!send_sms_request(number)) break;
+        }
+        cellular::Control control;
+        if (cellular::take_control(&control)) {
+          uint8_t frame[20];
+          const uint32_t magic = cellular::kControlMagic;
+          memcpy(frame, &magic, 4);
+          memcpy(frame + 4, &control, sizeof control);
+          if (send(fd, frame, sizeof frame, MSG_NOSIGNAL | MSG_DONTWAIT) != sizeof frame)
+            break;
         }
         pollfd input{fd, POLLIN, 0};
         int available = poll(&input, 1, 100);
@@ -846,6 +856,7 @@ void* battery_main(void*) {
           if (magic == kBatteryMagic) need += sizeof(battery::Report);
           else if (magic == kLocationMagic) need += sizeof(sensors::Report);
           else if (magic == cellular::kMagic) need += sizeof(cellular::Report);
+          else if (magic == cellular::kCallsMagic) need += sizeof(cellular::Calls);
           else break;
           continue;
         }
@@ -859,6 +870,10 @@ void* battery_main(void*) {
           sensors::Report report;
           memcpy(&report, record + 4, sizeof report);
           sensors::report_location(report);
+        } else if (magic == cellular::kCallsMagic) {
+          cellular::Calls calls;
+          memcpy(&calls, record + 4, sizeof calls);
+          cellular::report_calls(calls);
         } else {
           cellular::Report report;
           memcpy(&report, record + 4, sizeof report);
@@ -866,6 +881,7 @@ void* battery_main(void*) {
         }
       }
     }
+    cellular::clear_calls();
     std::lock_guard<std::mutex> hold(g_battery_fds_lock);
     close(fd);
     g_battery_client = -1;

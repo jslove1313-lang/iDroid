@@ -28,6 +28,35 @@ static_assert(sizeof(Report) == 128);
 // Makes the shared state: once, before the first fork.
 void init();
 
+// Private iDroid ABI, not an Apple modem protocol. Android sends an entire snapshot
+// ('IDCS') so reconnects and removed calls cannot leave an old ringing call behind.
+inline constexpr uint32_t kCallsMagic = 0x53434449;
+inline constexpr uint32_t kControlMagic = 0x41434449;  // IDCA
+inline constexpr uint32_t kMaxCalls = 4;
+enum CallState : uint32_t { kRinging = 1, kDialing = 2, kActive = 3, kHeld = 4, kOther = 5 };
+enum CallAction : uint32_t { kPresented = 1, kAnswer = 2, kEnd = 3 };
+struct Call {
+  uint32_t id;       // 0 is an empty slot
+  uint32_t state;
+  char number[20];   // optional ASCII tel handle, NUL terminated
+};
+struct Calls {
+  uint32_t offered;  // 1 only while iDroid is foreground and opted in
+  Call calls[kMaxCalls];
+};
+struct Control {
+  uint32_t id;
+  uint32_t action;
+  uint32_t reserved[2];
+};
+static_assert(sizeof(Call) == 28 && sizeof(Calls) == 116 && sizeof(Control) == 16);
+void report_calls(const Calls& report);
+void clear_calls();
+bool wait_calls(uint32_t seen, int timeout_ms, Calls* out, uint32_t* generation);
+bool queue_control(const Control& control);
+bool take_control(Control* control);
+
+
 // One pending dial request shared across guest processes; never overwrites a pending request.
 bool queue_dial(const char* number);
 bool take_dial(char (&number)[17]);

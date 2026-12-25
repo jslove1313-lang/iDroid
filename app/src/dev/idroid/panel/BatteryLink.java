@@ -264,11 +264,23 @@ final class BatteryLink {
         new Thread(() -> {
             try {
                 InputStream in = new LocalSocketInput(s.getInputStream());
-                // Fixed-size guest request: IDCR (dial) or IDSM (SMS), plus 16 ASCII bytes.
+                // Fixed 20-byte frames: dial/SMS requests or IDCA call actions.
                 java.io.DataInputStream commands = new java.io.DataInputStream(in);
                 byte[] frame = new byte[20];
                 while (true) {
                     commands.readFully(frame);
+                    if (frame[0] == 'I' && frame[1] == 'D' && frame[2] == 'C' && frame[3] == 'A') {
+                        ByteBuffer b = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN);
+                        final int id = b.getInt(4), action = b.getInt(8);
+                        if (id != 0 && action >= 1 && action <= 3 && b.getInt(12) == 0 && b.getInt(16) == 0)
+                            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                                synchronized (lock) {
+                                    if (socket != s) return;
+                                }
+                                TelephonyCalls.guestControl(id, action);
+                            });
+                        continue;
+                    }
                     final boolean sms = frame[2] == 'S' && frame[3] == 'M';
                     final boolean dial = frame[2] == 'C' && frame[3] == 'R';
                     if (frame[0] != 'I' || frame[1] != 'D' || (!sms && !dial))

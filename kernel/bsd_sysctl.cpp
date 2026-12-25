@@ -422,6 +422,10 @@ Sys motion_value(const uint64_t* a) {
 
 constexpr char kCellularName[] = "net.idroid.cellular";
 constexpr int kCellularOid = 0x1ff8;
+constexpr char kCallsName[] = "net.idroid.calls";
+constexpr char kCallControlName[] = "net.idroid.call.control";
+constexpr int kCallsOid = 0x1ff7;
+constexpr int kCallControlOid = 0x1ff6;
 
 // net.idroid.cellular: the phone's SIM cards (kernel/cellular.h) for guest/cellular, on an
 // iPhone and for root only. The new value is the number of the report the caller has (u32,
@@ -443,6 +447,35 @@ Sys cellular_value(const uint64_t* a) {
   if (size != sizeof v) return Sys::fail(d::EINVAL_);
   if (!cellular::wait(seen, 60000, &v.report, &v.generation)) return Sys::fail(d::EAGAIN_);
   return copy_out(a[2], &v, sizeof v) ? Sys::ok() : Sys::fail(d::EFAULT_);
+}
+
+// Only the installed iDroid cellular daemon may read caller handles or submit
+// call UI controls. A successful write means queued, not that Telecom performed it.
+bool call_ui_allowed() {
+  return identity::phone() && proc::cred().euid == 0 &&
+         strcmp(g_exe_path, "/usr/libexec/idroid-callui") == 0;
+}
+
+Sys calls_value(const uint64_t* a) {
+  if (!call_ui_allowed()) return Sys::fail(d::EPERM_);
+  struct { uint32_t generation; cellular::Calls calls; } v{};
+  static_assert(sizeof v == 120);
+  uint32_t seen = 0;
+  uint64_t size = 0;
+  if (!a[2] || !a[3] || !a[4] || a[5] != sizeof seen) return Sys::fail(d::EINVAL_);
+  if (!copy_in(&seen, a[4], sizeof seen) || !copy_in(&size, a[3], sizeof size))
+    return Sys::fail(d::EFAULT_);
+  if (size != sizeof v) return Sys::fail(d::EINVAL_);
+  if (!cellular::wait_calls(seen, 1000, &v.calls, &v.generation)) return Sys::fail(d::EAGAIN_);
+  return copy_out(a[2], &v, sizeof v) ? Sys::ok() : Sys::fail(d::EFAULT_);
+}
+
+Sys call_control(const uint64_t* a) {
+  if (!call_ui_allowed()) return Sys::fail(d::EPERM_);
+  cellular::Control command{};
+  if (a[2] || a[3] || !a[4] || a[5] != sizeof command) return Sys::fail(d::EINVAL_);
+  if (!copy_in(&command, a[4], sizeof command)) return Sys::fail(d::EFAULT_);
+  return cellular::queue_control(command) ? Sys::ok() : Sys::fail(d::EAGAIN_);
 }
 
 // Explicit guest-to-host request interface, not an Apple telephony ABI.
@@ -815,6 +848,10 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
       return reply_oid(&kMotionOid, sizeof kMotionOid);
     if (nl == sizeof(kCellularName) - 1 && !memcmp(nm, kCellularName, nl))
       return reply_oid(&kCellularOid, sizeof kCellularOid);
+    if (nl == sizeof(kCallsName) - 1 && !memcmp(nm, kCallsName, nl))
+      return reply_oid(&kCallsOid, sizeof kCallsOid);
+    if (nl == sizeof(kCallControlName) - 1 && !memcmp(nm, kCallControlName, nl))
+      return reply_oid(&kCallControlOid, sizeof kCallControlOid);
     if (nl == sizeof(kLocationName) - 1 && !memcmp(nm, kLocationName, nl)) {
       int oid = kLocationOid;
       return reply_oid(&oid, sizeof oid);
@@ -859,6 +896,8 @@ Sys sysctl(Ctx& c, const uint64_t* a) {
     return read_proc_cputype(n == 2 ? name[1] : proc::self_pid(), a[2], a[3], a[4]);
   if (n == 1 && name[0] == kMotionOid) return motion_value(a);
   if (n == 1 && name[0] == kCellularOid) return cellular_value(a);
+  if (n == 1 && name[0] == kCallsOid) return calls_value(a);
+  if (n == 1 && name[0] == kCallControlOid) return call_control(a);
   if (n == 1 && name[0] == kLocationOid) return location_value(a, false, c.th);
   if (n == 1 && name[0] == kLocationWaitOid) return location_value(a, true, c.th);
   if (n == 1 && name[0] >= kDynBase && name[0] < kDynBase + g_ndyn) {
@@ -916,6 +955,10 @@ Sys sysctlbyname(Ctx& c, const uint64_t* a) {
     return location_value(a, false, c.th);
   if (a[1] == sizeof(kLocationWaitName) - 1 && !memcmp(nm, kLocationWaitName, a[1]))
     return location_value(a, true, c.th);
+  if (nlen == sizeof(kCallsName) - 1 && !memcmp(nm, kCallsName, nlen))
+    return calls_value(a);
+  if (nlen == sizeof(kCallControlName) - 1 && !memcmp(nm, kCallControlName, nlen))
+    return call_control(a);
   if (nlen == sizeof("net.idroid.dial") - 1 && !memcmp(nm, "net.idroid.dial", nlen))
     return telephony_request(a, false);
   if (nlen == sizeof("net.idroid.sms") - 1 && !memcmp(nm, "net.idroid.sms", nlen))

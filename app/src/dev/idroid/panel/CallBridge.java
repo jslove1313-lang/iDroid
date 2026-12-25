@@ -31,9 +31,12 @@ final class CallBridge {
         if (normalized == null) return false;
         Intent intent = new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", normalized, null));
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (intent.resolveActivity(context.getPackageManager()) == null) return false;
-        context.startActivity(intent);
-        return true;
+        try {
+            context.startActivity(intent);
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     /** Ask the user for CALL_PHONE permission from a visible Activity when direct calling is wanted. */
@@ -59,7 +62,7 @@ final class CallBridge {
         TelephonyManager phone = context.getSystemService(TelephonyManager.class);
         if (phone == null) return false;
         try {
-            if (phone.isEmergencyNumber(normalized)) return false;
+            if (android.os.Build.VERSION.SDK_INT < 29 || phone.isEmergencyNumber(normalized)) return false;
             telecom.placeCall(Uri.fromParts("tel", normalized, null), new Bundle());
             return true; // submitted, not proof of a connected call
         } catch (RuntimeException e) {

@@ -1581,6 +1581,12 @@ void load() {
       n.id = top + 1;
       n.planes = 1;
       n.props.t = Value::kDict;
+      // Describe only the synthetic service's actual class, not modem capabilities.
+      Value cls;
+      cls.t = Value::kString;
+      cls.s = n.cls;
+      n.props.dict.emplace_back("IOClass", cls);
+      n.props.dict.emplace_back("IOClassNameOverride", cls);
       n.parent = parent;
       g_nodes[parent].children.push_back(static_cast<int>(g_nodes.size()));
       g_nodes.push_back(std::move(n));
@@ -5758,6 +5764,8 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
       const Value* v = node_properties(node, snapshot, &object_generation,
                                        nm == "PerformanceStatistics")
                            .get(nm.c_str());
+      if (g_nodes[node].cls == "AppleBaseband")
+        ::idroid::logf("idroid-telephony: AppleBaseband property_bytes name=%s found=%d", nm.c_str(), int(v != nullptr));
       if (!v) { out.ret = kIOReturnNoResources; return true; }
       std::string bytes;
       if (!prop_bytes(*v, &bytes)) { out.ret = kIOReturnBadArgument; return true; }

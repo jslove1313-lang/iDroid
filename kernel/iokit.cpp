@@ -2202,6 +2202,29 @@ void service_changed(int node, bool attached) {
     return true;
   });
 }
+// Forward a host SIM-state transition to clients that registered general interest
+// in the synthetic AppleBaseband service. This is a standard IOKit property-change
+// notification; it does not claim that modem initialization or SIM registration succeeded.
+void cellular_state_changed(uint32_t generation) {
+  std::lock_guard<std::mutex> hold(g_iter_lock);
+  size_t delivered = 0;
+  std::erase_if(g_interest, [&](Interest& c) {
+    if (c.node < 0 || static_cast<size_t>(c.node) >= g_nodes.size() ||
+        g_nodes[c.node].cls != "AppleBaseband") return false;
+    if (!ipc::io_interest_alive(c.notifier)) return true;
+    struct __attribute__((packed)) {
+      NotificationHeader header;
+      uint32_t message;
+      uint64_t argument;
+    } body{c.header, 0xe0000011 /* kIOMessageServicePropertyChange */, generation};
+    if (!ipc::io_interest_notify(c.notifier, 53, &body, sizeof body)) return true;
+    ++delivered;
+    return false;
+  });
+  ::idroid::logf("idroid-telephony: AppleBaseband SIM property-change generation=%u delivered=%zu",
+                 generation, delivered);
+}
+
 struct Connection {
   int node;
   uint32_t type;

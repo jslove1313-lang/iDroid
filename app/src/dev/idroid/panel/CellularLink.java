@@ -158,7 +158,11 @@ final class CellularLink {
 
     static void start(Context c) {
         if (running != null || !optedIn(c)) return;
-        if (granted(c)) running = new CellularLink(c.getApplicationContext());
+        if (granted(c)) {
+            running = new CellularLink(c.getApplicationContext());
+            // The initial subscription callback may arrive before running is assigned.
+            running.readSims();
+        }
         else clear(c);  // the permission was taken back
     }
 
@@ -194,6 +198,7 @@ final class CellularLink {
             sim.carrier = carrier == null ? "" : carrier.toString();
             sims.add(sim);
         }
+        android.util.Log.i("iDroidCellular", "Active subscriptions: " + sims.size());
         before.removeAll(sims);
         drop(before);
         changed();
@@ -215,12 +220,14 @@ final class CellularLink {
         // iOS names the network of the SIM card its data goes over, and none on Wi-Fi.
         int data = mobileData ? SubscriptionManager.getDefaultDataSubscriptionId() : -1;
         for (Sim sim : sims) {
-            if (sim.service == null) return;  // not all known yet
+            if (sim.service == null) continue;  // do not suppress other SIM reports
             int status = sim.status();
             if (status == STATUS_NONE) continue;
             b.put((byte) status).put((byte) sim.bars).put((byte) (sim.id == data ? sim.type : 0));
             b.put(CellularMapping.carrier(sim.carrier));
         }
+        android.util.Log.d("iDroidCellular", "Publishing cellular report; subscriptions="
+                + sims.size() + ", mobileData=" + mobileData);
         BatteryLink.post(app, b.array());
     }
 }

@@ -164,6 +164,21 @@ jobs:
       - name: Build ikernel
         run: scripts/build.sh
 
+      - name: Restore persistent APK signing key
+        shell: bash
+        env:
+          IDROID_KEYSTORE_B64: ${{ secrets.IDROID_KEYSTORE_B64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$IDROID_KEYSTORE_B64" ]; then
+            echo "::error::Set repository secret IDROID_KEYSTORE_B64 to your persistent debug keystore (alias debug, password android). Refusing to generate a different signing key."
+            exit 1
+          fi
+          mkdir -p build
+          umask 077
+          printf '%s' "$IDROID_KEYSTORE_B64" | base64 --decode > build/debug.keystore
+          keytool -list -keystore build/debug.keystore -storepass android -alias debug >/dev/null
+
       - name: Build APK
         shell: bash
         run: |
@@ -175,6 +190,7 @@ jobs:
           NAME="iDroid-quick-${GITHUB_SHA:0:7}.apk"
           cp build/apk/idroid.apk "out/$NAME"
           (cd out && sha256sum "$NAME" > "$NAME.sha256")
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "out/$NAME" | tee "out/$NAME.signing.txt"
           echo "Built: $NAME"
           unzip -Z1 "out/$NAME" | grep -Fx lib/arm64-v8a/libgpuhost.so
           unzip -Z1 "out/$NAME" | grep -Fx lib/arm64-v8a/libidroid_vulkan.so

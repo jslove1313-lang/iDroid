@@ -36,6 +36,7 @@
 #include "aks.h"
 #include "acm.h"
 #include "battery.h"
+#include "cellular.h"
 #include "bluetooth.h"
 #include "carplay_touch.h"
 #include "commpage.h"
@@ -2225,6 +2226,27 @@ void cellular_state_changed_impl(uint32_t generation) {
                  generation, delivered);
 }
 
+// Each guest process owns its notification ports. Watch the shared SIM report
+// in that process rather than trying to notify from the host-link owner.
+bool g_cellular_watching = false;
+void* watch_cellular(void*) {
+  uint32_t seen = 0;
+  cellular::Report previous{};
+  bool initial = true;
+  for (;;) {
+    cellular::Report current{};
+    uint32_t generation = 0;
+    if (!cellular::wait(seen, 1000, &current, &generation)) continue;
+    seen = generation;
+    if (initial || memcmp(&previous, &current, sizeof current) != 0) {
+      initial = false;
+      previous = current;
+      cellular_state_changed_impl(generation);
+    }
+  }
+  return nullptr;
+}
+
 struct Connection {
   int node;
   uint32_t type;
@@ -3314,6 +3336,7 @@ void reset_after_fork() {
   new (&g_iter_lock) std::mutex();
   g_matching.clear();
   g_interest.clear();
+  g_cellular_watching = false;
   new (&g_swaps_changed) std::condition_variable();
   // (Left, not cleared: the references their layers hold are the parent's to give back.)
   new (&g_swaps) std::deque<Swap>();
@@ -5669,6 +5692,18 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
         Interest c{out.reply_notifier, node, {12, 160, {}}};
         memcpy(c.header.refs, refs, sizeof refs);
         g_interest.push_back(c);
+        if (!g_cellular_watching) {
+          pthread_t thread;
+          if (create_host_thread(&thread, nullptr, watch_cellular, nullptr) != 0) {
+            g_interest.pop_back();
+            ipc::io_interest_cancel(out.reply_notifier);
+            out.reply_notifier = 0;
+            out.ret = kIOReturnUnsupported;
+            return true;
+          }
+          pthread_detach(thread);
+          g_cellular_watching = true;
+        }
         out.ports.push_back(0);
         ::idroid::logf("idroid-telephony: AppleBaseband interest registered");
         return true;

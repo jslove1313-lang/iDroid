@@ -600,7 +600,11 @@ func buildRegistryWithIdentity(dt *dtNode, camera bool, devID *deviceIdentity) *
 	// No modem either: without the baseband node launchd loads CommCenter's non-cellular
 	// job and the telephony stack answers as on a Wi-Fi-only device, instead of waiting
 	// for a baseband that never boots.
-	drop(tree, "baseband")
+	// Experimental branch: retain the firmware baseband topology on iPhone only.
+	// No modem driver is emulated yet; this is a discovery build, not a working modem.
+	if model, _ := dt.prop("model"); !strings.HasPrefix(cstr(model), "iPhone") {
+		drop(tree, "baseband")
+	}
 	// Display: the framebuffer service sits on the DeviceTree's display pipe (disp0), where
 	// IOMobileFramebuffer.framework looks for device_type and the panel properties.
 	if tv {
@@ -1051,7 +1055,7 @@ func makeRegistry(devicetree, out string, camera bool) error {
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
 // next boot (refreshRegistry).
-const registryVersion = "21\n"
+const registryVersion = "22-baseband-experiment\n"
 
 // The same for what buildRegistry makes of a watch's tree alone, so that a change there makes
 // the watches' registries again and leaves the phones' (which keep no tree to make one from

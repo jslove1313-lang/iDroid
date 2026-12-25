@@ -10,6 +10,8 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.telecom.TelecomManager;
 import android.text.TextUtils;
+import android.os.Bundle;
+import android.telephony.TelephonyManager;
 
 /**
  * Host-side bridge for requests originating in the iDroid guest.
@@ -54,18 +56,22 @@ final class CallBridge {
         if (telecom == null || !context.getPackageManager()
                 .hasSystemFeature(PackageManager.FEATURE_TELEPHONY)) return false;
 
-        Intent intent = new Intent(Intent.ACTION_CALL, Uri.fromParts("tel", normalized, null));
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (intent.resolveActivity(context.getPackageManager()) == null) return false;
-        context.startActivity(intent);
-        return true;
+        TelephonyManager phone = context.getSystemService(TelephonyManager.class);
+        if (phone == null) return false;
+        try {
+            if (phone.isEmergencyNumber(normalized)) return false;
+            telecom.placeCall(Uri.fromParts("tel", normalized, null), new Bundle());
+            return true; // submitted, not proof of a connected call
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     private static String normalize(String number) {
         if (TextUtils.isEmpty(number)) return null;
         String value = number.trim();
-        // Permit digits, international prefix, and common visual separators only.
-        if (!value.matches("[+0-9(). *#-]{1,40}")) return null;
-        return value.replaceAll("[(). *-]", "");
+        // Reject service codes and malformed international prefixes.
+        String normalized = value.replaceAll("[(). -]", "");
+        return normalized.matches("[+]?[0-9]{7,15}") ? normalized : null;
     }
 }

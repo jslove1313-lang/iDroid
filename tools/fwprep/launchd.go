@@ -19,7 +19,7 @@ import (
 
 // Bump whenever the pruning rules change so existing roots automatically re-prune from
 // launchd.plist.orig on the next `fwprep data`.
-const launchdPruneVersion = "p1-2-v40-tel1\n"
+const launchdPruneVersion = "p1-2-v40-tel2\n"
 
 // Daemons backed by the App cryptex (141-08824-252.dmg). When a root lacks
 // private/preboot/Cryptexes/App (e.g. an older root booting offline before backfill, or a
@@ -799,6 +799,17 @@ func pruneLaunchdDocWith(doc map[string]any, watch, appCryptex, tv bool) {
 			}
 			label, _ := job["Label"].(string)
 			if launchdCoreKeepLabels[label] || launchdEagerLabels[label] || (watch && watchKeepLabels[label]) || (tv && (label == "com.apple.PineBoard" || label == "com.apple.BreadBoard")) {
+				continue
+			}
+			// Phone guest only: start telephony services explicitly instead of
+			// relying on an on-demand lookup from a guest without a modem.
+			if !watch && !tv && (label == "com.apple.CommCenter" ||
+				label == "com.apple.CommCenterMobileHelper" ||
+				label == "com.apple.telephonyutilities.callservicesd") &&
+				(appCryptex || !strings.HasPrefix(jobProgram(job), appCryptexPrefix)) {
+				job["RunAtLoad"] = true
+				delete(job, "KeepAlive")
+				delete(job, "LaunchEvents")
 				continue
 			}
 			if disabled[label] || (!watch && !appCryptex && strings.HasPrefix(jobProgram(job), appCryptexPrefix)) {

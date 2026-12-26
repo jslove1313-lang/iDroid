@@ -20,6 +20,16 @@ var appStoreNativeLabels = []string{
 	"com.apple.jetpackassetd",
 }
 
+func hasAllAppStoreJobs(jobs map[string]any) bool {
+	found := appStoreJobsByLabel(jobs)
+	for _, label := range appStoreNativeLabels {
+		if found[label] == nil {
+			return false
+		}
+	}
+	return true
+}
+
 func appStoreJobsByLabel(jobs map[string]any) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for _, raw := range jobs {

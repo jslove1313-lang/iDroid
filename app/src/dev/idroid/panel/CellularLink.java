@@ -63,13 +63,13 @@ final class CellularLink {
     private final ConnectivityManager.NetworkCallback networkCallback = new ConnectivityManager.NetworkCallback() {
         @Override
         public void onCapabilitiesChanged(Network network, NetworkCapabilities capabilities) {
-            mobileData = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
+            refreshDefaultNetwork();
             changed();
         }
 
         @Override
         public void onLost(Network network) {
-            mobileData = false;
+            refreshDefaultNetwork();
             changed();
         }
     };
@@ -126,8 +126,15 @@ final class CellularLink {
         telephony = app.getSystemService(TelephonyManager.class);
         subscriptions = app.getSystemService(SubscriptionManager.class);
         connectivity = app.getSystemService(ConnectivityManager.class);
+        refreshDefaultNetwork();
         connectivity.registerDefaultNetworkCallback(networkCallback, main);
         subscriptions.addOnSubscriptionsChangedListener(subscriptionListener);  // calls it at once
+    }
+
+    private void refreshDefaultNetwork() {
+        Network active = connectivity.getActiveNetwork();
+        NetworkCapabilities caps = active == null ? null : connectivity.getNetworkCapabilities(active);
+        mobileData = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR);
     }
 
     static boolean supported(Context c) {
@@ -220,11 +227,15 @@ final class CellularLink {
         // iOS names the network of the SIM card its data goes over, and none on Wi-Fi.
         int data = mobileData ? SubscriptionManager.getDefaultDataSubscriptionId() : -1;
         for (Sim sim : sims) {
-            if (sim.service == null) continue;  // do not suppress other SIM reports
-            int status = sim.status();
-            if (status == STATUS_NONE) continue;
-            b.put((byte) status).put((byte) sim.bars).put((byte) (sim.id == data ? sim.type : 0));
-            b.put(CellularMapping.carrier(sim.carrier));
+            int slot = b.position();
+            if (sim.service != null) {
+                int status = sim.status();
+                if (status != STATUS_NONE) {
+                    b.put((byte) status).put((byte) sim.bars).put((byte) (sim.id == data ? sim.type : 0));
+                    b.put(CellularMapping.carrier(sim.carrier));
+                }
+            }
+            b.position(slot + 3 + CellularMapping.CARRIER_BYTES);
         }
         android.util.Log.d("iDroidCellular", "Publishing cellular report; subscriptions="
                 + sims.size() + ", mobileData=" + mobileData);

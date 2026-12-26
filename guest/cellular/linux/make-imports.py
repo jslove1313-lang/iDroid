@@ -36,7 +36,7 @@ LIBRARIES = {
         _objc_setProperty_atomic _objc_setProperty_atomic_copy _objc_getProperty
         _objc_loadWeakRetained _objc_storeWeak _objc_destroyWeak _objc_copyWeak
         _objc_initWeak _objc_moveWeak _objc_begin_catch _objc_end_catch
-        _objc_exception_throw _objc_exception_rethrow ___objc_personality_v0
+        _objc_exception_throw _objc_exception_rethrow ___objc_personality_v0 _objc_ehtype_vtable
         __objc_empty_cache __objc_empty_vtable""".split(), []
     ),
     "Foundation": (

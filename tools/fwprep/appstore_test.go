@@ -129,3 +129,77 @@ func TestAppStoreRepairCompletenessDetectsMissingNativeJobs(t *testing.T) {
 		t.Fatal("incomplete native App Store job set was reported complete")
 	}
 }
+
+func TestAppStoreRepairMissingLoginJobsWithCompleteStore(t *testing.T) {
+	root := t.TempDir()
+	cache := filepath.Join(root, "launchd.plist")
+	live := map[string]any{}
+	original := map[string]any{}
+	for _, label := range appStoreNativeLabels {
+		job := map[string]any{"Label": label, "MachServices": map[string]any{label + ".xpc": true}}
+		live[label] = job
+		original[label] = job
+	}
+	// Keep any existing job exactly as it is; restore the missing original only.
+	existing := map[string]any{"Label": "com.apple.appleaccountd", "MachServices": map[string]any{"existing.account": true}}
+	live["account"] = existing
+	original["account"] = map[string]any{"Label": "com.apple.appleaccountd", "MachServices": map[string]any{"original.account": true}}
+	original["akd"] = map[string]any{
+		"Label": "com.apple.akd", "Program": "/usr/libexec/akd", "RunAtLoad": true,
+		"KeepAlive": true, "LaunchEvents": map[string]any{"example": true},
+		"MachServices": map[string]any{"test.authkit": true},
+	}
+	original["imagent"] = map[string]any{
+		"Label": "com.apple.imagent", "MachServices": map[string]any{"com.apple.hsa-authentication-server": true},
+	}
+	original["agent"] = map[string]any{
+		"Label":   "com.apple.AuthenticationServicesCore.AuthenticationServicesAgent",
+		"Program": appCryptexPrefix + "usr/libexec/AuthenticationServicesAgent",
+	}
+	original["drm"] = map[string]any{"Label": "com.apple.fairplayd.H2"}
+	original["fraud"] = map[string]any{"Label": "com.apple.frauddefensed"}
+	original["trust"] = map[string]any{"Label": "com.apple.trustd"}
+	marshal := func(jobs map[string]any) []byte {
+		b, err := plist.Marshal(map[string]any{"LaunchDaemons": jobs}, plist.BinaryFormat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	orig := marshal(original)
+	if err := os.WriteFile(cache+".orig", orig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLaunchdCache(cache, marshal(live)); err != nil {
+		t.Fatal(err)
+	}
+	if err := repairAppStoreJobs(cache, cache+".orig", live, false); err != nil {
+		t.Fatal(err)
+	}
+	jobs, ok := binaryLaunchdJobs(cache)
+	if !ok || !hasAllAppStoreJobs(jobs) {
+		t.Fatal("existing store jobs lost")
+	}
+	akd, ok := jobs["akd"].(map[string]any)
+	if !ok || akd["RunAtLoad"] != nil || akd["KeepAlive"] != nil || akd["LaunchEvents"] != nil ||
+		!reflect.DeepEqual(akd["MachServices"], original["akd"].(map[string]any)["MachServices"]) {
+		t.Fatalf("missing or incorrect native akd job: %#v", akd)
+	}
+	if !reflect.DeepEqual(jobs["imagent"], original["imagent"]) || !reflect.DeepEqual(jobs["account"], existing) {
+		t.Fatal("native verification service was not restored or existing account job was changed")
+	}
+	if jobs["agent"] != nil || jobs["drm"] != nil || jobs["fraud"] != nil || jobs["trust"] != nil {
+		t.Fatal("unavailable or unrelated jobs were restored")
+	}
+	if err := repairAppStoreJobs(cache, cache+".orig", jobs, true); err != nil {
+		t.Fatal(err)
+	}
+	jobs, _ = binaryLaunchdJobs(cache)
+	if !reflect.DeepEqual(jobs["agent"], original["agent"]) {
+		t.Fatal("native AuthenticationServicesAgent was not restored after App cryptex became available")
+	}
+	got, err := os.ReadFile(cache + ".orig")
+	if err != nil || string(got) != string(orig) {
+		t.Fatal("original cache changed")
+	}
+}

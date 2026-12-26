@@ -20,6 +20,26 @@ var appStoreNativeLabels = []string{
 	"com.apple.jetpackassetd",
 }
 
+// The normal phone pruning policy already permits these native authentication jobs.
+// Restore missing definitions only; do not alter a present job or fabricate credentials.
+var appStoreLoginLabels = []string{
+	"com.apple.accountsd",
+	"com.apple.akd",
+	"com.apple.appleaccountd",
+	"com.apple.appleidsetupd",
+	"com.apple.apsd",
+	"com.apple.imagent",
+	"com.apple.identityservicesd",
+	"com.apple.cdpd",
+	"com.apple.ctkd",
+	"com.apple.adid",
+	"com.apple.AuthenticationServicesCore.AuthenticationServicesAgent",
+}
+
+func storeAndLoginLabels() []string {
+	return append(append([]string{}, appStoreNativeLabels...), appStoreLoginLabels...)
+}
+
 func hasAllAppStoreJobs(jobs map[string]any) bool {
 	found := appStoreJobsByLabel(jobs)
 	for _, label := range appStoreNativeLabels {
@@ -31,6 +51,10 @@ func hasAllAppStoreJobs(jobs map[string]any) bool {
 }
 
 func appStoreJobsByLabel(jobs map[string]any) map[string]map[string]any {
+	return nativeJobsByLabel(jobs, appStoreNativeLabels)
+}
+
+func nativeJobsByLabel(jobs map[string]any, labels []string) map[string]map[string]any {
 	out := map[string]map[string]any{}
 	for _, raw := range jobs {
 		job, ok := raw.(map[string]any)
@@ -38,7 +62,7 @@ func appStoreJobsByLabel(jobs map[string]any) map[string]map[string]any {
 			continue
 		}
 		label, _ := job["Label"].(string)
-		for _, wanted := range appStoreNativeLabels {
+		for _, wanted := range labels {
 			if label == wanted {
 				out[label] = job
 				break
@@ -62,8 +86,9 @@ func readStorePlist(path string) (map[string]any, error) {
 // and checksum are valid. Restore missing Store jobs from the original firmware only;
 // preserve unrelated jobs, package state, authentication settings and hardware gating.
 func repairAppStoreJobs(cachePath, origPath string, live map[string]any, appCryptex bool) error {
-	current := appStoreJobsByLabel(live)
-	if len(current) == len(appStoreNativeLabels) {
+	labels := storeAndLoginLabels()
+	current := nativeJobsByLabel(live, labels)
+	if len(current) == len(labels) {
 		return nil
 	}
 	orig, err := readStorePlist(origPath)
@@ -81,7 +106,7 @@ func repairAppStoreJobs(cachePath, origPath string, live map[string]any, appCryp
 			continue
 		}
 		label, _ := job["Label"].(string)
-		for _, wanted := range appStoreNativeLabels {
+		for _, wanted := range labels {
 			if label == wanted && current[label] == nil {
 				if _, occupied := live[key]; !occupied {
 					missing[key] = job
@@ -112,8 +137,9 @@ func repairAppStoreJobs(cachePath, origPath string, live map[string]any, appCryp
 	if err := writeLaunchdCache(cachePath, out); err != nil {
 		return err
 	}
-	for _, label := range appStoreNativeLabels {
-		if appStoreJobsByLabel(missing)[label] != nil {
+	restored := nativeJobsByLabel(missing, labels)
+	for _, label := range labels {
+		if restored[label] != nil {
 			fmt.Fprintf(os.Stderr, "fwprep: appstore restored native job %s\n", label)
 		}
 	}
@@ -192,12 +218,8 @@ func reportAppStoreReadiness(root string) {
 		return
 	}
 	disabled, disabledErr := readStorePlist(filepath.Join(root, "private/var/db/com.apple.xpc.launchd/disabled.plist"))
-	// Account and trust services are diagnostic-only: preserve their original policy.
-	labels := append([]string{}, appStoreNativeLabels...)
-	labels = append(labels, "com.apple.akd", "com.apple.appleaccountd",
-		"com.apple.appleidsetupd", "com.apple.adid", "com.apple.apsd",
-		"com.apple.identityservicesd", "com.apple.securityd", "com.apple.trustd",
-		"com.apple.cdpd", "com.apple.ctkd")
+	// Core trust jobs are diagnostic-only. Keep the native authentication policy intact.
+	labels := append(storeAndLoginLabels(), "com.apple.securityd", "com.apple.trustd")
 	byLabel := map[string]map[string]any{}
 	for _, raw := range jobs {
 		if job, ok := raw.(map[string]any); ok {

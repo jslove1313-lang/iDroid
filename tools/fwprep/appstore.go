@@ -137,6 +137,21 @@ func appStoreBundleLocation(root string) string {
 
 // Report only local readiness; this does not contact Apple, start jobs, record
 // credentials or claim that the guest is eligible to authenticate or install apps.
+func appleIdentityTreeHasNode(dt *dtNode, name string) bool {
+	if dt == nil {
+		return false
+	}
+	if raw, ok := dt.prop("name"); ok && cstr(raw) == name {
+		return true
+	}
+	for _, child := range dt.children {
+		if appleIdentityTreeHasNode(child, name) {
+			return true
+		}
+	}
+	return false
+}
+
 func reportAppleIdentityReadiness(root string) {
 	dir := filepath.Join(root, "System/Library/Caches/idroid")
 	identity, err := os.ReadFile(filepath.Join(dir, "identity"))
@@ -162,12 +177,10 @@ func reportAppleIdentityReadiness(root string) {
 	serial, _ := dt.prop("serial-number")
 	mlb, _ := dt.prop("mlb-serial-number")
 	chip, _ := dt.prop("unique-chip-id")
-	sep := find(dt, "sep") != nil
+	sep := appleIdentityTreeHasNode(dt, "sep")
 	fmt.Fprintf(os.Stderr, "fwprep: apple-identity tree-model=%s compatible=%s serial-present=%t mlb-present=%t unique-chip-id-present=%t sep-node-present=%t\\n",
 		cstr(model), cstr(compatible), len(serial) > 1, len(mlb) > 1, len(chip) > 0, sep)
-	if !sep {
-		fmt.Fprintln(os.Stderr, "fwprep: apple-identity hardware-trust=unavailable reason=SEP identity is not provided by this virtual device")
-	}
+	fmt.Fprintln(os.Stderr, "fwprep: apple-identity hardware-trust=unverified (a firmware SEP node does not establish hardware credentials)")
 }
 
 func reportAppStoreReadiness(root string) {

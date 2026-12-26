@@ -642,13 +642,14 @@ func pruneLaunchdCache(root string) error {
 	if origErr == nil {
 		if current {
 			if jobs, ok := binaryLaunchdJobs(cachePath); ok && (watch || hasNativeJobs(jobs)) {
-				// launchd consumes this cache as a boot-time table. Adding a missing job
-				// to an already-pruned live cache is not sufficient on affected firmware:
-				// rebuild the whole table from the preserved firmware original instead.
-				if watch || isTV(root) || hasAllAppStoreJobs(jobs) {
-					return nil
+				if !watch && !isTV(root) {
+					// A partial but otherwise valid current cache must not suppress native Store jobs.
+					// A failed repair is diagnostic, never a reason to block boot.
+					if err := repairAppStoreJobs(cachePath, origPath, jobs, appCryptex); err != nil {
+						fmt.Fprintf(os.Stderr, "fwprep: appstore job repair unavailable: %v\n", err)
+					}
 				}
-				fmt.Fprintln(os.Stderr, "fwprep: App Store jobs missing from current cache; rebuilding from firmware original")
+				return nil
 			}
 		}
 		var err error

@@ -115,3 +115,17 @@ func TestAppStoreRepairNoOriginalStoreJobs(t *testing.T) {
 		t.Fatal("missing original Store jobs were synthesized")
 	}
 }
+
+func TestAppStoreRepairCompletenessDetectsMissingNativeJobs(t *testing.T) {
+	jobs := map[string]any{}
+	for _, label := range appStoreNativeLabels {
+		jobs[label] = map[string]any{"Label": label, "MachServices": map[string]any{label + ".xpc": true}}
+	}
+	if !hasAllAppStoreJobs(jobs) {
+		t.Fatal("complete native App Store job set was reported incomplete")
+	}
+	delete(jobs, "com.apple.appstored")
+	if hasAllAppStoreJobs(jobs) {
+		t.Fatal("incomplete native App Store job set was reported complete")
+	}
+}

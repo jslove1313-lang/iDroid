@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Incoming calls of the Android phone on iOS's call screen in iDroid.
-# Builds TelBridge-calls.apk (replaces TelBridge.apk) and GalaxyCalls.ipa (install in iDroid).
+# Builds TelBridge-calls.apk (replaces TelBridge.apk). Needs no Mac. GalaxyCalls.ipa, the
+# iOS app that goes with it, is built separately and installed in iDroid.
 name: tel-calls
 on:
   workflow_dispatch:
@@ -71,8 +72,8 @@ jobs:
            * Line protocol with the iOS call app over loopback. It uses no Android classes, so that it
            * can be run and tested on a computer.
            *
-           * app:    HELLO <token> | ANSWER <id> | HANGUP <id>
-           * bridge: RING <id> <number or -> | ACTIVE <id> | END <id> | IDLE | PING
+           * app:    PAIR | HELLO <key> | ANSWER <id> | HANGUP <id>
+           * bridge: KEY <key> | DENIED | RING <id> <number or -> | ACTIVE <id> | END <id> | IDLE | PING
            */
           final class CallServer {
               interface Phone {
@@ -80,8 +81,15 @@ jobs:
                   void hangUp();
               }
 
+              interface Keys {
+                  /** The key the app was given, or null. */
+                  String current();
+                  /** A new key while the user has asked to connect an app, else null. */
+                  String pair();
+              }
+
               private final ServerSocket server = new ServerSocket();
-              private final byte[] hello;
+              private final Keys keys;
               private final Phone phone;
               // One thread does every write: the caller may be Android's main thread, which may not.
               private final ScheduledExecutorService writer = Executors.newSingleThreadScheduledExecutor();
@@ -90,8 +98,8 @@ jobs:
               private String number = "-";
               private boolean active;
 
-              CallServer(int port, String token, Phone phone) throws IOException {
-                  this.hello = ("HELLO " + token).getBytes(StandardCharsets.UTF_8);
+              CallServer(int port, Keys keys, Phone phone) throws IOException {
+                  this.keys = keys;
                   this.phone = phone;
                   server.setReuseAddress(true);
                   server.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), port));
@@ -179,13 +187,29 @@ jobs:
                       socket.setSoTimeout(5000);
                       InputStream in = socket.getInputStream();
                       String first = readLine(in);
-                      if (first == null || !MessageDigest.isEqual(first.getBytes(StandardCharsets.UTF_8), hello)) return;
+                      if (first == null || !admit(socket, first)) return;
                       socket.setSoTimeout(0);
                       attach(socket);
                       String line;
                       while ((line = readLine(in)) != null) command(line);
                   } catch (IOException ignored) {
                   }
+              }
+
+              private boolean admit(Socket socket, String first) throws IOException {
+                  String answer = null;
+                  if (first.equals("PAIR")) {
+                      String key = keys.pair();
+                      if (key != null) answer = "KEY " + key;
+                  } else {
+                      String key = keys.current();
+                      if (key != null && MessageDigest.isEqual(first.getBytes(StandardCharsets.UTF_8),
+                              ("HELLO " + key).getBytes(StandardCharsets.UTF_8))) return true;
+                  }
+                  OutputStream out = socket.getOutputStream();
+                  out.write(((answer == null ? "DENIED" : answer) + "\n").getBytes(StandardCharsets.UTF_8));
+                  out.flush();
+                  return answer != null;
               }
 
               /** The newest client takes over and is told how things stand. */
@@ -245,10 +269,13 @@ jobs:
           import java.net.InetAddress;
           import java.nio.charset.StandardCharsets;
           import java.security.MessageDigest;
+          import java.util.UUID;
 
           @SuppressWarnings("deprecation")
-          public class Bridge extends Service implements CallServer.Phone {
+          public class Bridge extends Service implements CallServer.Phone, CallServer.Keys {
               private static final String TAG = "TelBridge";
+              // Set by the button in Main: until then one app may ask for a key.
+              static volatile long pairingUntil;
               private final Handler main = new Handler(Looper.getMainLooper());
               private Thread dialWorker;
               private long last;
@@ -316,6 +343,20 @@ jobs:
               }
 
               @Override
+              public String current() {
+                  return getSharedPreferences("calls", MODE_PRIVATE).getString("key", null);
+              }
+
+              @Override
+              public synchronized String pair() {
+                  if (SystemClock.elapsedRealtime() >= pairingUntil) return null;
+                  pairingUntil = 0;
+                  String key = UUID.randomUUID().toString().replace("-", "");
+                  getSharedPreferences("calls", MODE_PRIVATE).edit().putString("key", key).apply();
+                  return key;
+              }
+
+              @Override
               public IBinder onBind(Intent i) {
                   return null;
               }
@@ -333,7 +374,7 @@ jobs:
                   }
                   if (calls == null) {
                       try {
-                          calls = new CallServer(8767, Token.VALUE, this);
+                          calls = new CallServer(8767, this, this);
                           calls.start();
                       } catch (IOException e) {
                           Log.e(TAG, "call server failed", e);
@@ -396,6 +437,9 @@ jobs:
           import android.content.pm.PackageManager;
           import android.os.Build;
           import android.os.Bundle;
+          import android.os.SystemClock;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
           import android.widget.TextView;
           import java.util.ArrayList;
           import java.util.List;
@@ -412,10 +456,20 @@ jobs:
               @Override
               protected void onCreate(Bundle b) {
                   super.onCreate(b);
+                  LinearLayout page = new LinearLayout(this);
+                  page.setOrientation(LinearLayout.VERTICAL);
+                  page.setPadding(48, 160, 48, 48);
                   text = new TextView(this);
-                  text.setPadding(48, 160, 48, 48);
                   text.setTextSize(18);
-                  setContentView(text);
+                  page.addView(text);
+                  Button connect = new Button(this);
+                  connect.setText("iOS 앱 연결");
+                  connect.setOnClickListener(v -> {
+                      Bridge.pairingUntil = SystemClock.elapsedRealtime() + 120_000;
+                      text.setText("2분 동안 연결을 기다려요.\niDroid로 돌아가 '내 폰 전화' 앱을 열어 두세요.");
+                  });
+                  page.addView(connect);
+                  setContentView(page);
                   List<String> wanted = missing();
                   if (Build.VERSION.SDK_INT >= 33
                           && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -467,351 +521,4 @@ jobs:
         with:
           name: TelBridge-calls
           path: out/TelBridge-calls.apk
-          if-no-files-found: error
-
-  ios-app:
-    runs-on: macos-15-intel
-    timeout-minutes: 15
-    steps:
-      - name: Build the iOS call app
-        env:
-          TEL_TOKEN: ${{ secrets.TEL_TOKEN }}
-        run: |
-          [[ "$TEL_TOKEN" =~ ^[A-Za-z0-9]{16,64}$ ]] || { echo "Set the TEL_TOKEN secret: 16-64 letters or digits"; exit 1; }
-          mkdir -p src Payload/Calls.app out
-          cat > src/main.m <<'END_FILE'
-          // Shows the Android phone's incoming calls with iOS's own call screen (CallKit).
-          // The bridge app on Android (CallServer.java) says what the phone is doing over loopback.
-          #import <AVFoundation/AVFoundation.h>
-          #import <CallKit/CallKit.h>
-          #import <UIKit/UIKit.h>
-          #include <arpa/inet.h>
-          #include <netinet/in.h>
-          #include <string.h>
-          #include <sys/socket.h>
-          #include <unistd.h>
-
-          #include "token.h"
-
-          static const uint16_t kPort = 8767;
-
-          // One second of silence as a WAV file. Playing it in a loop keeps iOS from suspending the app.
-          static NSData* silentWav(void) {
-            const uint32_t rate = 8000, bytes = rate * 2;
-            struct __attribute__((packed)) {
-              char riff[4];
-              uint32_t size;
-              char wave[4], fmt[4];
-              uint32_t fmtSize;
-              uint16_t format, channels;
-              uint32_t sampleRate, byteRate;
-              uint16_t align, bits;
-              char data[4];
-              uint32_t dataSize;
-            } h = {{'R', 'I', 'F', 'F'}, 36 + bytes, {'W', 'A', 'V', 'E'}, {'f', 'm', 't', ' '}, 16,
-                   1, 1, rate, bytes, 2, 16, {'d', 'a', 't', 'a'}, bytes};
-            NSMutableData* wav = [NSMutableData dataWithBytes:&h length:sizeof h];
-            [wav increaseLengthBy:bytes];
-            return wav;
-          }
-
-          @interface Calls : NSObject <CXProviderDelegate>
-          @property(nonatomic, copy) void (^status)(NSString* text);
-          - (void)start;
-          @end
-
-          @implementation Calls {
-            CXProvider* _provider;
-            CXCallController* _controller;
-            AVAudioPlayer* _silence;
-            NSUUID* _call;  // the main queue's, as is _answered
-            BOOL _answered;
-            int _fd;        // guarded by @synchronized(self)
-          }
-
-          - (instancetype)init {
-            if ((self = [super init])) {
-              _fd = -1;
-              CXProviderConfiguration* config = [[CXProviderConfiguration alloc] init];
-              config.supportsVideo = NO;
-              config.maximumCallGroups = 1;
-              config.maximumCallsPerCallGroup = 1;
-              config.supportedHandleTypes = [NSSet setWithObject:@(CXHandleTypePhoneNumber)];
-              _provider = [[CXProvider alloc] initWithConfiguration:config];
-              [_provider setDelegate:self queue:nil];
-              _controller = [[CXCallController alloc] init];
-            }
-            return self;
-          }
-
-          - (void)start {
-            [self keepAlive];
-            [NSNotificationCenter.defaultCenter addObserver:self
-                                                   selector:@selector(keepAlive)
-                                                       name:AVAudioSessionInterruptionNotification
-                                                     object:nil];
-            [NSThread detachNewThreadSelector:@selector(run) toTarget:self withObject:nil];
-          }
-
-          - (void)keepAlive {
-            AVAudioSession* session = AVAudioSession.sharedInstance;
-            [session setCategory:AVAudioSessionCategoryPlayback
-                     withOptions:AVAudioSessionCategoryOptionMixWithOthers
-                           error:nil];
-            [session setActive:YES error:nil];
-            if (!_silence) {
-              _silence = [[AVAudioPlayer alloc] initWithData:silentWav() error:nil];
-              _silence.numberOfLoops = -1;
-            }
-            [_silence play];
-          }
-
-          - (void)report:(NSString*)text {
-            dispatch_async(dispatch_get_main_queue(), ^{
-              if (self.status) self.status(text);
-            });
-          }
-
-          - (void)send:(NSString*)line {
-            @synchronized(self) {
-              if (_fd < 0) return;
-              const char* bytes = [line stringByAppendingString:@"\n"].UTF8String;
-              send(_fd, bytes, strlen(bytes), 0);
-            }
-          }
-
-          // Connects, reads lines, and connects again for as long as the app runs.
-          - (void)run {
-            for (;;) {
-              @autoreleasepool {
-                int fd = socket(AF_INET, SOCK_STREAM, 0);
-                struct sockaddr_in to = {0};
-                to.sin_len = sizeof to;
-                to.sin_family = AF_INET;
-                to.sin_port = htons(kPort);
-                to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-                if (fd >= 0 && connect(fd, (struct sockaddr*)&to, sizeof to) == 0) {
-                  int one = 1;
-                  setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
-                  @synchronized(self) {
-                    _fd = fd;
-                  }
-                  [self send:[@"HELLO " stringByAppendingString:@TEL_TOKEN]];
-                  [self read:fd];
-                  @synchronized(self) {
-                    _fd = -1;
-                  }
-                }
-                if (fd >= 0) close(fd);
-                [self report:@"갤럭시 브리지를 기다리는 중…"];
-              }
-              sleep(2);
-            }
-          }
-
-          - (void)read:(int)fd {
-            NSMutableData* pending = [NSMutableData data];
-            char buffer[256];
-            ssize_t n;
-            while ((n = recv(fd, buffer, sizeof buffer, 0)) > 0) {
-              [pending appendBytes:buffer length:(NSUInteger)n];
-              const char* newline;
-              while ((newline = memchr(pending.bytes, '\n', pending.length))) {
-                NSUInteger length = (NSUInteger)(newline - (const char*)pending.bytes);
-                NSString* line = [[NSString alloc] initWithBytes:pending.bytes length:length encoding:NSUTF8StringEncoding];
-                [pending replaceBytesInRange:NSMakeRange(0, length + 1) withBytes:NULL length:0];
-                if (line) {
-                  dispatch_async(dispatch_get_main_queue(), ^{
-                    [self handle:line];
-                  });
-                }
-              }
-              if (pending.length > 1024) break;
-            }
-          }
-
-          - (void)handle:(NSString*)line {
-            NSArray<NSString*>* parts = [line componentsSeparatedByString:@" "];
-            NSString* verb = parts.firstObject;
-            NSUUID* uuid = parts.count > 1 ? [[NSUUID alloc] initWithUUIDString:parts[1]] : nil;
-
-            if ([verb isEqualToString:@"RING"] && uuid && parts.count > 2) {
-              CXCallUpdate* update = [[CXCallUpdate alloc] init];
-              if ([parts[2] isEqualToString:@"-"]) {
-                update.localizedCallerName = @"번호 없음";
-              } else {
-                update.remoteHandle = [[CXHandle alloc] initWithType:CXHandleTypePhoneNumber value:parts[2]];
-              }
-              update.hasVideo = NO;
-              update.supportsHolding = NO;
-              update.supportsDTMF = NO;
-              update.supportsGrouping = NO;
-              update.supportsUngrouping = NO;
-              if ([uuid isEqual:_call]) {
-                [_provider reportCallWithUUID:uuid updated:update];
-                return;
-              }
-              [self endCurrent];
-              _call = uuid;
-              _answered = NO;
-              [_provider reportNewIncomingCallWithUUID:uuid
-                                                update:update
-                                            completion:^(NSError* error) {
-                                              if (!error) return;
-                                              [self report:[@"통화 화면 오류: " stringByAppendingString:error.description]];
-                                              dispatch_async(dispatch_get_main_queue(), ^{
-                                                [self forget:uuid];
-                                              });
-                                            }];
-            } else if ([verb isEqualToString:@"ACTIVE"] && [uuid isEqual:_call] && !_answered) {
-              // Answered on the Android side: answer here too, so that the two screens agree.
-              CXAnswerCallAction* answer = [[CXAnswerCallAction alloc] initWithCallUUID:uuid];
-              [_controller requestTransaction:[[CXTransaction alloc] initWithAction:answer]
-                                   completion:^(NSError* error) {
-                                     if (error) NSLog(@"answer: %@", error);
-                                   }];
-            } else if ([verb isEqualToString:@"END"] && [uuid isEqual:_call]) {
-              [self endCurrent];
-            } else if ([verb isEqualToString:@"IDLE"]) {
-              // What the bridge says first when no call is going on.
-              [self report:@"갤럭시에 연결됨\n\n앱을 위로 밀어 닫지 말고 홈 화면으로 나가세요."];
-              [self endCurrent];
-            }
-          }
-
-          - (void)forget:(NSUUID*)uuid {
-            if ([uuid isEqual:_call]) _call = nil;
-          }
-
-          - (void)endCurrent {
-            if (!_call) return;
-            [_provider reportCallWithUUID:_call endedAtDate:nil reason:CXCallEndedReasonRemoteEnded];
-            _call = nil;
-            [self keepAlive];
-          }
-
-          - (void)providerDidReset:(CXProvider*)provider {
-            _call = nil;
-          }
-
-          - (void)provider:(CXProvider*)provider performAnswerCallAction:(CXAnswerCallAction*)action {
-            _answered = YES;
-            [self send:[@"ANSWER " stringByAppendingString:action.callUUID.UUIDString.lowercaseString]];
-            [action fulfill];
-          }
-
-          - (void)provider:(CXProvider*)provider performEndCallAction:(CXEndCallAction*)action {
-            [self send:[@"HANGUP " stringByAppendingString:action.callUUID.UUIDString.lowercaseString]];
-            _call = nil;
-            [action fulfill];
-            [self keepAlive];
-          }
-
-          - (void)provider:(CXProvider*)provider didDeactivateAudioSession:(AVAudioSession*)audioSession {
-            [self keepAlive];
-          }
-          @end
-
-          @interface AppDelegate : UIResponder <UIApplicationDelegate>
-          @property(nonatomic) Calls* calls;
-          @property(nonatomic, weak) UILabel* label;
-          @property(nonatomic, copy) NSString* text;
-          @end
-
-          @implementation AppDelegate
-          - (BOOL)application:(UIApplication*)application didFinishLaunchingWithOptions:(NSDictionary*)options {
-            self.text = @"갤럭시 브리지를 기다리는 중…";
-            self.calls = [[Calls alloc] init];
-            __weak AppDelegate* weak = self;
-            self.calls.status = ^(NSString* text) {
-              weak.text = text;
-              weak.label.text = text;
-            };
-            [self.calls start];
-            return YES;
-          }
-          @end
-
-          @interface SceneDelegate : UIResponder <UIWindowSceneDelegate>
-          @property(nonatomic) UIWindow* window;
-          @end
-
-          @implementation SceneDelegate
-          - (void)scene:(UIScene*)scene willConnectToSession:(UISceneSession*)session options:(UISceneConnectionOptions*)options {
-            if (![scene isKindOfClass:UIWindowScene.class]) return;
-            AppDelegate* app = (AppDelegate*)UIApplication.sharedApplication.delegate;
-            UIViewController* root = [[UIViewController alloc] init];
-            root.view.backgroundColor = UIColor.systemBackgroundColor;
-            UILabel* label = [[UILabel alloc] init];
-            label.numberOfLines = 0;
-            label.textAlignment = NSTextAlignmentCenter;
-            label.text = app.text;
-            label.translatesAutoresizingMaskIntoConstraints = NO;
-            [root.view addSubview:label];
-            [NSLayoutConstraint activateConstraints:@[
-              [label.centerYAnchor constraintEqualToAnchor:root.view.centerYAnchor],
-              [label.leadingAnchor constraintEqualToAnchor:root.view.leadingAnchor constant:32],
-              [label.trailingAnchor constraintEqualToAnchor:root.view.trailingAnchor constant:-32],
-            ]];
-            app.label = label;
-            self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene*)scene];
-            self.window.rootViewController = root;
-            [self.window makeKeyAndVisible];
-          }
-          @end
-
-          int main(int argc, char* argv[]) {
-            @autoreleasepool {
-              return UIApplicationMain(argc, argv, nil, NSStringFromClass(AppDelegate.class));
-            }
-          }
-          END_FILE
-          cat > Payload/Calls.app/Info.plist <<'END_FILE'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleIdentifier</key><string>dev.tel.calls</string>
-            <key>CFBundleExecutable</key><string>Calls</string>
-            <key>CFBundleName</key><string>Calls</string>
-            <key>CFBundleDisplayName</key><string>내 폰 전화</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>CFBundleVersion</key><string>1</string>
-            <key>CFBundleShortVersionString</key><string>1.0</string>
-            <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-            <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
-            <key>MinimumOSVersion</key><string>17.0</string>
-            <key>UIDeviceFamily</key><array><integer>1</integer></array>
-            <key>LSRequiresIPhoneOS</key><true/>
-            <key>UILaunchScreen</key><dict/>
-            <key>UIBackgroundModes</key><array><string>audio</string><string>voip</string></array>
-            <key>UIApplicationSceneManifest</key>
-            <dict>
-              <key>UIApplicationSupportsMultipleScenes</key><false/>
-              <key>UISceneConfigurations</key>
-              <dict>
-                <key>UIWindowSceneSessionRoleApplication</key>
-                <array>
-                  <dict>
-                    <key>UISceneConfigurationName</key><string>Default</string>
-                    <key>UISceneDelegateClassName</key><string>SceneDelegate</string>
-                  </dict>
-                </array>
-              </dict>
-            </dict>
-          </dict>
-          </plist>
-          END_FILE
-          printf '#define TEL_TOKEN "%s"\n' "$TEL_TOKEN" > src/token.h
-          plutil -lint Payload/Calls.app/Info.plist
-          xcrun -sdk iphoneos clang -arch arm64 -miphoneos-version-min=17.0 -fobjc-arc -O1 -Wall \
-            -framework Foundation -framework UIKit -framework CallKit -framework AVFoundation \
-            src/main.m -o Payload/Calls.app/Calls
-          codesign -f -s - Payload/Calls.app
-          zip -qry out/GalaxyCalls.ipa Payload
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: GalaxyCalls-ipa
-          path: out/GalaxyCalls.ipa
           if-no-files-found: error

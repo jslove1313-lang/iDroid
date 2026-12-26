@@ -37,13 +37,23 @@ the target. The fallback intentionally stays active if registration fails.
 
 ## Single APK build
 
-`APK Quick Build` uses a standard GitHub-hosted Mac to build the new call UI
-guest executable, reuses the existing cellular and other upstream beta components on Linux, and
-rebuilds the fork kernel and Android app. It refuses to publish an APK if the
-newly built call UI guest executable is not the one in the APK. The existing
-APK signing secret is unchanged. If GitHub cannot allocate the standard Mac
-runner, the build cannot complete; reusing the old cellular executable would
-not implement this feature.
+`APK Quick Build` has only an Ubuntu runner. LLVM 18's Clang and Mach-O LLD
+compile and ad-hoc sign the new standalone arm64 iOS call UI executable using
+independently declared public API interfaces and minimal TAPI import descriptions
+(no Apple SDK, no Mac, no embedded Apple libraries). The iOS guest supplies
+Foundation, CoreFoundation, CallKit, libobjc and libSystem at runtime.
+The other guest binaries, including the existing SIM-status daemon, are
+reused from the checksummed upstream beta. The fork kernel and Android app are
+rebuilt on Linux. The workflow verifies the Mach-O architecture, platform,
+runtime import names and SHA-256 ad-hoc signature page hashes before packaging,
+then checks that the APK contains that exact executable. The existing APK
+signing secret is unchanged.
+
+Local Ubuntu reproduction: install `clang-18`, `lld-18`, Python 3; run
+`scripts/build-call-ui-linux.sh`. The ordinary existing Mac build script
+remains available to upstream developers, but is not used by Quick Build.
+The standalone arm64 executable and its CallKit provider still need acceptance
+testing in iDroid's specific arm64e firmware runtime.
 
 ## Device acceptance (non-emergency test number)
 

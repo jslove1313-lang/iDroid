@@ -3,6 +3,9 @@
 // CallKit is the public iOS system-call UI API. This provider is not CommCenter
 // and does not register a cellular SIM or replace the built-in Phone application's
 // dialing backend. Telecom on Android remains the owner of every real call.
+#ifdef IDROID_LINUX_GUEST_BUILD
+#import "linux/ios-api.h"
+#else
 #import <Foundation/Foundation.h>
 #import <CallKit/CallKit.h>
 #include <errno.h>
@@ -10,6 +13,7 @@
 #include <stdlib.h>
 #include <sys/sysctl.h>
 #include <dispatch/dispatch.h>
+#endif
 
 enum { Ringing = 1, Active = 3, Presented = 1, Answer = 2, End = 3 };
 struct HostCall { uint32_t id, state; char number[20]; };

@@ -470,7 +470,7 @@ jobs:
           if-no-files-found: error
 
   ios-app:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       - name: Build the iOS call app

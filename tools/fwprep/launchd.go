@@ -642,6 +642,13 @@ func pruneLaunchdCache(root string) error {
 	if origErr == nil {
 		if current {
 			if jobs, ok := binaryLaunchdJobs(cachePath); ok && (watch || hasNativeJobs(jobs)) {
+				if !watch && !isTV(root) {
+					// A partial but otherwise valid current cache must not suppress native Store jobs.
+					// A failed repair is diagnostic, never a reason to block boot.
+					if err := repairAppStoreJobs(cachePath, origPath, jobs, appCryptex); err != nil {
+						fmt.Fprintf(os.Stderr, "fwprep: appstore job repair unavailable: %v\n", err)
+					}
+				}
 				return nil
 			}
 		}
@@ -1188,6 +1195,9 @@ func jobCmd(args []string) (result error) {
 	jobErr := disableDaemonsBut(filepath.Join(*root, "private/var/db/com.apple.xpc.launchd"), isWatch(*root), restored)
 	if jobErr == nil {
 		jobErr = pruneLaunchdCache(*root)
+		if jobErr == nil && !isWatch(*root) {
+			reportAppStoreReadiness(*root)
+		}
 	}
 	if errors.Is(stageErr, errLaunchIndex) {
 		indexErr := stageErr

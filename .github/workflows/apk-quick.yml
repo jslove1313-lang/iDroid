@@ -76,6 +76,9 @@ jobs:
           go-version-file: tools/fwprep/go.mod
           cache-dependency-path: tools/fwprep/go.sum
 
+      - name: Verify native App Store cache recovery
+        run: sh tools/fwprep/with-apfs.sh test -run '^TestAppStoreRepair' -count=1 .
+
       - name: Reuse prebuilt iOS guest components
         shell: bash
         run: |

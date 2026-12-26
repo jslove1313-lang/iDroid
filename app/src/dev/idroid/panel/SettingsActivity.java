@@ -1944,6 +1944,39 @@ public final class SettingsActivity extends Activity {
                 }).show();
     }
 
+    private void showAppleIdentityStatus(Device current) {
+        java.io.File file = new java.io.File(current.home(this),
+                "root/System/Library/Caches/idroid/identity");
+        java.util.Map<String, String> fields = new java.util.HashMap<>();
+        String source = "Not available";
+        try (BufferedReader reader = new BufferedReader(new java.io.FileReader(file))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                int eq = line.indexOf('=');
+                if (eq > 0) fields.put(line.substring(0, eq), line.substring(eq + 1));
+            }
+            source = "Installed firmware cache (not live iOS)";
+        } catch (IOException ignored) {
+            fields.clear();
+        }
+        String model = fields.get("machine");
+        String board = fields.get("board");
+        boolean korean = java.util.Locale.getDefault().getLanguage().equals("ko");
+        String message = (korean ? "선택 모델: " : "Selected model: ") + current.model
+                + "\n" + (korean ? "펌웨어 모델: " : "Firmware model: ") + (model == null ? "—" : model)
+                + "\n" + (korean ? "보드: " : "Board: ") + (board == null ? "—" : board)
+                + "\n" + (korean ? "모델 일치: " : "Model match: ")
+                + (model == null ? "Unknown" : current.model.equals(model) ? "Yes" : "No")
+                + "\n\n" + (korean ? "일련번호: 가상 기기 식별정보 (정품 여부 미검증)\nSEP 하드웨어 자격: 미검증\nApple ID 인증: 미검증\nApp Store 연결: 미검증"
+                : "Serial: virtual device identity (genuineness unverified)\nSEP hardware credentials: unverified\nApple ID authentication: unverified\nApp Store connection: unverified")
+                + "\n\n" + source;
+        new android.app.AlertDialog.Builder(this)
+                .setTitle(korean ? "기기 인증 상태" : "Device authentication status")
+                .setMessage(message)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
+    }
+
     private void support() {
         title.setText(R.string.settings_cat_support);
         Device current = Device.current(this);
@@ -1957,6 +1990,9 @@ public final class SettingsActivity extends Activity {
         if (current.ios()) {
             row(g, getString(R.string.net_check), getString(R.string.net_check_detail),
                     v -> NetworkCheck.show(this, current));
+            row(g, java.util.Locale.getDefault().getLanguage().equals("ko") ? "기기 인증 상태" : "Device authentication status",
+                    java.util.Locale.getDefault().getLanguage().equals("ko") ? "펌웨어 모델 및 인증 진단" : "Firmware model and authentication diagnostics",
+                    v -> showAppleIdentityStatus(current));
             android.content.SharedPreferences prefs = getSharedPreferences("panel", MODE_PRIVATE);
             String key = IconCache.REBUILD + current.model;
             rebuildIcons = ui.switchRow(g, getString(R.string.rebuild_icons), getString(R.string.rebuild_icons_detail),

@@ -137,7 +137,41 @@ func appStoreBundleLocation(root string) string {
 
 // Report only local readiness; this does not contact Apple, start jobs, record
 // credentials or claim that the guest is eligible to authenticate or install apps.
+func reportAppleIdentityReadiness(root string) {
+	dir := filepath.Join(root, "System/Library/Caches/idroid")
+	identity, err := os.ReadFile(filepath.Join(dir, "identity"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fwprep: apple-identity identity-file=unavailable err=%v\\n", err)
+	} else {
+		fields := map[string]string{}
+		for _, line := range strings.Split(string(identity), "\\n") {
+			if k, v, ok := strings.Cut(line, "="); ok {
+				fields[k] = v
+			}
+		}
+		fmt.Fprintf(os.Stderr, "fwprep: apple-identity model=%s board=%s target=%s\\n",
+			fields["machine"], fields["board"], fields["target_type"])
+	}
+	dt, _, err := readDeviceTree(filepath.Join(dir, registryTree))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "fwprep: apple-identity devicetree=unavailable err=%v\\n", err)
+		return
+	}
+	model, _ := dt.prop("model")
+	compatible, _ := dt.prop("compatible")
+	serial, _ := dt.prop("serial-number")
+	mlb, _ := dt.prop("mlb-serial-number")
+	chip, _ := dt.prop("unique-chip-id")
+	sep := find(dt, "sep") != nil
+	fmt.Fprintf(os.Stderr, "fwprep: apple-identity tree-model=%s compatible=%s serial-present=%t mlb-present=%t unique-chip-id-present=%t sep-node-present=%t\\n",
+		cstr(model), cstr(compatible), len(serial) > 1, len(mlb) > 1, len(chip) > 0, sep)
+	if !sep {
+		fmt.Fprintln(os.Stderr, "fwprep: apple-identity hardware-trust=unavailable reason=SEP identity is not provided by this virtual device")
+	}
+}
+
 func reportAppStoreReadiness(root string) {
+	reportAppleIdentityReadiness(root)
 	fmt.Fprintf(os.Stderr, "fwprep: appstore native bundle=%s app-cryptex=%t\n", appStoreBundleLocation(root), hasAppCryptex(root))
 	jobs, ok := binaryLaunchdJobs(filepath.Join(root, "System/Library/xpc/launchd.plist"))
 	if !ok {

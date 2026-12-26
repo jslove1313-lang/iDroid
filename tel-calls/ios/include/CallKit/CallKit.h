@@ -1,7 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <AVFoundation/AVFoundation.h>
 typedef enum CXHandleType : NSInteger { CXHandleTypeGeneric = 1, CXHandleTypePhoneNumber = 2 } CXHandleType;
-typedef enum CXCallEndedReason : NSInteger { CXCallEndedReasonFailed = 1, CXCallEndedReasonRemoteEnded = 2 } CXCallEndedReason;
+typedef enum CXCallEndedReason : NSInteger { CXCallEndedReasonFailed = 1, CXCallEndedReasonRemoteEnded = 2, CXCallEndedReasonAnsweredElsewhere = 4 } CXCallEndedReason;
 @interface CXHandle : NSObject
 - (instancetype)initWithType:(CXHandleType)t value:(NSString*)v;
 @end
@@ -12,6 +12,7 @@ typedef enum CXCallEndedReason : NSInteger { CXCallEndedReasonFailed = 1, CXCall
 @end
 @interface CXProviderConfiguration : NSObject
 @property BOOL supportsVideo;
+@property(copy) NSString* ringtoneSound;
 @property NSUInteger maximumCallGroups, maximumCallsPerCallGroup;
 @property(copy) NSSet* supportedHandleTypes;
 @end
@@ -26,14 +27,10 @@ typedef enum CXCallEndedReason : NSInteger { CXCallEndedReasonFailed = 1, CXCall
 @end
 @interface CXEndCallAction : CXCallAction
 @end
-@interface CXStartCallAction : CXCallAction
-- (instancetype)initWithCallUUID:(NSUUID*)u handle:(CXHandle*)h;
-@end
 @class CXProvider;
 @protocol CXProviderDelegate <NSObject>
 - (void)providerDidReset:(CXProvider*)p;
 @optional
-- (void)provider:(CXProvider*)p performStartCallAction:(CXStartCallAction*)a;
 - (void)provider:(CXProvider*)p performAnswerCallAction:(CXAnswerCallAction*)a;
 - (void)provider:(CXProvider*)p performEndCallAction:(CXEndCallAction*)a;
 - (void)provider:(CXProvider*)p didDeactivateAudioSession:(AVAudioSession*)s;
@@ -42,8 +39,6 @@ typedef enum CXCallEndedReason : NSInteger { CXCallEndedReasonFailed = 1, CXCall
 - (instancetype)initWithConfiguration:(CXProviderConfiguration*)c;
 - (void)setDelegate:(id<CXProviderDelegate>)d queue:(dispatch_queue_t)q;
 - (void)reportNewIncomingCallWithUUID:(NSUUID*)u update:(CXCallUpdate*)up completion:(void (^)(NSError*))c;
-- (void)reportOutgoingCallWithUUID:(NSUUID*)u startedConnectingAtDate:(id)d;
-- (void)reportOutgoingCallWithUUID:(NSUUID*)u connectedAtDate:(id)d;
 - (void)reportCallWithUUID:(NSUUID*)u updated:(CXCallUpdate*)up;
 - (void)reportCallWithUUID:(NSUUID*)u endedAtDate:(id)d reason:(CXCallEndedReason)r;
 @end

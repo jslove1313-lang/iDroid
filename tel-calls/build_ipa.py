@@ -9,6 +9,7 @@ import os
 import plistlib
 import shutil
 import subprocess
+import wave
 import zipfile
 
 os.chdir(os.path.dirname(os.path.abspath(__file__)))
@@ -47,9 +48,17 @@ with open('ios/Info.plist', 'rb') as f:
 with open(APP + '/Info.plist', 'wb') as f:
     plistlib.dump(info, f, fmt=plistlib.FMT_BINARY)
 
+# The ringtone: the Android phone rings, iOS stays quiet.
+with wave.open(APP + '/silent.wav', 'wb') as w:
+    w.setnchannels(1)
+    w.setsampwidth(2)
+    w.setframerate(8000)
+    w.writeframes(bytes(16000))
+
 with zipfile.ZipFile('out/GalaxyCalls.ipa', 'w') as z:
     for name, mode in (('Payload/', 0o40755), ('Payload/Calls.app/', 0o40755),
-                       ('Payload/Calls.app/Calls', 0o100755), ('Payload/Calls.app/Info.plist', 0o100644)):
+                       ('Payload/Calls.app/Calls', 0o100755), ('Payload/Calls.app/Info.plist', 0o100644),
+                       ('Payload/Calls.app/silent.wav', 0o100644)):
         entry = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
         entry.external_attr = mode << 16
         entry.compress_type = zipfile.ZIP_DEFLATED

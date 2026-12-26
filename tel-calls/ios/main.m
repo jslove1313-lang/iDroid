@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Shows the Android phone's calls to iOS through CallKit: incoming ones with iOS's own call
-// screen, ones dialed from iOS as an ongoing call, and both in the Phone app's Recents.
+// Shows the Android phone's calls on iOS's own call screen (CallKit), and so in the Phone app's
+// Recents. Calls dialed from iOS are shown as incoming ones: CallKit lets an app in the
+// background report an incoming call, but refuses to start an outgoing one (error 6).
 // The bridge app on Android (CallServer.java) says what the phone is doing over loopback.
 #import <AVFoundation/AVFoundation.h>
 #import <CallKit/CallKit.h>
@@ -44,6 +45,9 @@ static NSData* silentWav(void) {
   AVAudioPlayer* _silence;
   NSUUID* _call;  // the main queue's, as is _answered
   BOOL _answered;
+  BOOL _dialed;   // this call was dialed from iOS
+  NSString* _state;  // the connection, and what became of the last call
+  NSString* _event;
   int _fd;        // guarded by @synchronized(self)
 }
 
@@ -52,6 +56,8 @@ static NSData* silentWav(void) {
     _fd = -1;
     CXProviderConfiguration* config = [[CXProviderConfiguration alloc] init];
     config.supportsVideo = NO;
+    // The Android phone does the ringing.
+    config.ringtoneSound = @"silent.wav";
     config.maximumCallGroups = 1;
     config.maximumCallsPerCallGroup = 1;
     config.supportedHandleTypes = [NSSet setWithObject:@(CXHandleTypePhoneNumber)];
@@ -84,18 +90,26 @@ static NSData* silentWav(void) {
   [_silence play];
 }
 
-- (void)report:(NSString*)text {
-  dispatch_async(dispatch_get_main_queue(), ^{
-    if (self.status) self.status(text);
-  });
+- (void)refresh {
+  if (!self.status || !_state) return;
+  self.status(_event ? [[_state stringByAppendingString:@"\n\n"] stringByAppendingString:_event] : _state);
+}
+
+- (void)report:(NSString*)state {
+  _state = state;
+  [self refresh];
+}
+
+- (void)note:(NSString*)event {
+  _event = event;
+  [self refresh];
 }
 
 // Until the bridge has given this app a key, or after it stops taking it.
 - (void)showWaiting {
   BOOL paired = [NSUserDefaults.standardUserDefaults stringForKey:@"key"] != nil;
-  if (self.status)
-    self.status(paired ? @"갤럭시 브리지를 기다리는 중…"
-                       : @"갤럭시에서 'iOS 전화 브리지' 앱을 열고\n'iOS 앱 연결' 버튼을 누르세요.");
+  [self report:paired ? @"갤럭시 브리지를 기다리는 중…"
+                      : @"갤럭시에서 'iOS 전화 브리지' 앱을 열고\n'iOS 앱 연결' 버튼을 누르세요."];
 }
 
 - (void)send:(NSString*)line {
@@ -171,46 +185,21 @@ static NSData* silentWav(void) {
   } else if ([verb isEqualToString:@"DENIED"]) {
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"key"];
   } else if ([verb isEqualToString:@"RING"] && uuid && parts.count > 2) {
-    CXCallUpdate* update = [[CXCallUpdate alloc] init];
-    if ([parts[2] isEqualToString:@"-"]) {
-      update.localizedCallerName = @"번호 없음";
-    } else {
-      update.remoteHandle = [[CXHandle alloc] initWithType:CXHandleTypePhoneNumber value:parts[2]];
-    }
-    update.hasVideo = NO;
-    update.supportsHolding = NO;
-    update.supportsDTMF = NO;
-    update.supportsGrouping = NO;
-    update.supportsUngrouping = NO;
-    if ([uuid isEqual:_call]) {
-      [_provider reportCallWithUUID:uuid updated:update];
-      return;
-    }
-    [self endCurrent];
-    _call = uuid;
-    _answered = NO;
-    [_provider reportNewIncomingCallWithUUID:uuid
-                                      update:update
-                                  completion:^(NSError* error) {
-                                    if (!error) return;
-                                    [self report:[@"통화 화면 오류: " stringByAppendingString:error.description]];
-                                    dispatch_async(dispatch_get_main_queue(), ^{
-                                      [self forget:uuid];
-                                    });
-                                  }];
+    [self show:uuid number:parts[2] dialed:NO];
   } else if ([verb isEqualToString:@"OUT"] && uuid && parts.count > 2) {
-    if ([uuid isEqual:_call]) return;  // told again after reconnecting
-    [self endCurrent];
-    _call = uuid;
-    _answered = YES;
-    // iOS may still be giving up on its own cellular attempt: try again for a while.
-    [self start:uuid number:parts[2] retries:8];
+    [self show:uuid number:parts[2] dialed:YES];
   } else if ([verb isEqualToString:@"ACTIVE"] && [uuid isEqual:_call] && !_answered) {
-    // Answered on the Android side: answer here too, so that the two screens agree.
+    // Answered on the Android side. In the background iOS will not let us answer here too:
+    // then take the call screen down.
     CXAnswerCallAction* answer = [[CXAnswerCallAction alloc] initWithCallUUID:uuid];
     [_controller requestTransaction:[[CXTransaction alloc] initWithAction:answer]
                          completion:^(NSError* error) {
-                           if (error) NSLog(@"answer: %@", error);
+                           if (!error) return;
+                           dispatch_async(dispatch_get_main_queue(), ^{
+                             [self->_provider reportCallWithUUID:uuid
+                                                     endedAtDate:nil
+                                                          reason:CXCallEndedReasonAnsweredElsewhere];
+                           });
                          }];
   } else if ([verb isEqualToString:@"END"] && [uuid isEqual:_call]) {
     [self endCurrent];
@@ -221,24 +210,50 @@ static NSData* silentWav(void) {
   }
 }
 
-- (void)start:(NSUUID*)uuid number:(NSString*)number retries:(int)retries {
+- (void)show:(NSUUID*)uuid number:(NSString*)number dialed:(BOOL)dialed {
+  CXCallUpdate* update = [[CXCallUpdate alloc] init];
+  if ([number isEqualToString:@"-"]) {
+    update.localizedCallerName = @"번호 없음";
+  } else {
+    update.remoteHandle = [[CXHandle alloc] initWithType:CXHandleTypePhoneNumber value:number];
+    if (dialed) update.localizedCallerName = [@"거는 중 " stringByAppendingString:number];
+  }
+  update.hasVideo = NO;
+  update.supportsHolding = NO;
+  update.supportsDTMF = NO;
+  update.supportsGrouping = NO;
+  update.supportsUngrouping = NO;
+  if ([uuid isEqual:_call]) {
+    [_provider reportCallWithUUID:uuid updated:update];
+    return;
+  }
+  [self endCurrent];
+  _call = uuid;
+  _answered = NO;
+  _dialed = dialed;
+  // iOS may still be busy giving up on its own cellular attempt: try again for a while.
+  [self present:uuid update:update retries:5];
+}
+
+- (void)present:(NSUUID*)uuid update:(CXCallUpdate*)update retries:(int)retries {
   if (![uuid isEqual:_call]) return;  // already over
-  CXHandle* handle = [[CXHandle alloc] initWithType:CXHandleTypePhoneNumber value:number];
-  CXStartCallAction* action = [[CXStartCallAction alloc] initWithCallUUID:uuid handle:handle];
-  [_controller requestTransaction:[[CXTransaction alloc] initWithAction:action]
-                       completion:^(NSError* error) {
-                         if (!error) return;
-                         dispatch_async(dispatch_get_main_queue(), ^{
-                           if (retries <= 0) {
-                             [self report:[@"통화 표시 오류: " stringByAppendingString:error.description]];
-                             [self forget:uuid];
-                             return;
-                           }
-                           dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                             [self start:uuid number:number retries:retries - 1];
-                           });
-                         });
-                       }];
+  [_provider reportNewIncomingCallWithUUID:uuid
+                                    update:update
+                                completion:^(NSError* error) {
+                                  dispatch_async(dispatch_get_main_queue(), ^{
+                                    if (!error) {
+                                      [self note:@"마지막 통화: 통화 화면을 띄웠어요."];
+                                    } else if (retries > 0) {
+                                      dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
+                                                     dispatch_get_main_queue(), ^{
+                                                       [self present:uuid update:update retries:retries - 1];
+                                                     });
+                                    } else {
+                                      [self note:[@"통화 화면 오류: " stringByAppendingString:error.description]];
+                                      [self forget:uuid];
+                                    }
+                                  });
+                                }];
 }
 
 - (void)forget:(NSUUID*)uuid {
@@ -247,24 +262,17 @@ static NSData* silentWav(void) {
 
 - (void)endCurrent {
   if (!_call) return;
-  [_provider reportCallWithUUID:_call endedAtDate:nil reason:CXCallEndedReasonRemoteEnded];
+  // A dialed call that was never picked up on this screen is not a missed call.
+  [_provider reportCallWithUUID:_call
+                    endedAtDate:nil
+                         reason:_dialed && !_answered ? CXCallEndedReasonAnsweredElsewhere
+                                                      : CXCallEndedReasonRemoteEnded];
   _call = nil;
   [self keepAlive];
 }
 
 - (void)providerDidReset:(CXProvider*)provider {
   _call = nil;
-}
-
-// Android does not say when the other side picks up: the call counts from dialing.
-- (void)provider:(CXProvider*)provider performStartCallAction:(CXStartCallAction*)action {
-  [action fulfill];
-  if (![action.callUUID isEqual:_call]) {
-    [provider reportCallWithUUID:action.callUUID endedAtDate:nil reason:CXCallEndedReasonRemoteEnded];
-    return;
-  }
-  [provider reportOutgoingCallWithUUID:action.callUUID startedConnectingAtDate:nil];
-  [provider reportOutgoingCallWithUUID:action.callUUID connectedAtDate:nil];
 }
 
 - (void)provider:(CXProvider*)provider performAnswerCallAction:(CXAnswerCallAction*)action {

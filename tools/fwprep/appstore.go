@@ -145,8 +145,21 @@ func reportAppStoreReadiness(root string) {
 		return
 	}
 	disabled, disabledErr := readStorePlist(filepath.Join(root, "private/var/db/com.apple.xpc.launchd/disabled.plist"))
-	byLabel := appStoreJobsByLabel(jobs)
-	for _, label := range appStoreNativeLabels {
+	// Account and trust services are diagnostic-only: preserve their original policy.
+	labels := append([]string{}, appStoreNativeLabels...)
+	labels = append(labels, "com.apple.akd", "com.apple.appleaccountd",
+		"com.apple.appleidsetupd", "com.apple.adid", "com.apple.apsd",
+		"com.apple.identityservicesd", "com.apple.securityd", "com.apple.trustd",
+		"com.apple.cdpd", "com.apple.ctkd")
+	byLabel := map[string]map[string]any{}
+	for _, raw := range jobs {
+		if job, ok := raw.(map[string]any); ok {
+			if label, ok := job["Label"].(string); ok {
+				byLabel[label] = job
+			}
+		}
+	}
+	for _, label := range labels {
 		job := byLabel[label]
 		if job == nil {
 			fmt.Fprintf(os.Stderr, "fwprep: appstore %s job=missing\n", label)

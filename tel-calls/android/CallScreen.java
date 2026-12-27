@@ -36,7 +36,7 @@ public class CallScreen extends Activity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setGravity(Gravity.CENTER_HORIZONTAL);
-        page.setPadding(48, 200, 48, 48);
+        page.setPadding(48, 120, 48, 48);
         title = new TextView(this);
         title.setTextSize(30);
         title.setGravity(Gravity.CENTER);
@@ -85,7 +85,7 @@ public class CallScreen extends Activity {
             pad.addView(line);
         }
         page.addView(pad);
-        setContentView(page);
+        Main.place(this, page);
     }
 
     private Button button(LinearLayout page, String label, View.OnClickListener click) {

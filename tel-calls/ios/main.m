@@ -91,7 +91,7 @@
   if ([@[ @"RING", @"OUT", @"ACTIVE", @"END", @"IDLE" ] containsObject:verb]) {
     [_calls handle:words];
   } else if ([verb isEqualToString:@"MSG"]) {
-    Message* message = [inbox add:words];
+    TelMessage* message = [inbox add:words];
     if (message && message.incoming && [words[7] isEqualToString:@"new"]) [self announce:message];
   } else if ([verb isEqualToString:@"MESSAGES-END"]) {
     inbox.problem = nil;
@@ -108,7 +108,7 @@
   }
 }
 
-- (void)announce:(Message*)message {
+- (void)announce:(TelMessage*)message {
   UNMutableNotificationContent* content = [[UNMutableNotificationContent alloc] init];
   content.title = message.name.length ? message.name : message.number;
   content.body = message.text;

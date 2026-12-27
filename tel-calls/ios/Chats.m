@@ -7,7 +7,7 @@ NSString* NumberKey(NSString* number) {
   for (NSUInteger i = 0; i < number.length; i++) {
     unichar c = [number characterAtIndex:i];
     if (c >= '0' && c <= '9') [digits appendFormat:@"%C", c];
-    else if (!strchr("+-(). ", c)) return number;  // a sender's name, not a number
+    else if (c > 127 || !strchr("+-(). ", c)) return number;  // a sender's name, not a number
   }
   if (!digits.length) return number;
   return [digits hasPrefix:@"82"] && digits.length > 9 ? [@"0" stringByAppendingString:[digits substringFromIndex:2]] : digits;
@@ -21,13 +21,13 @@ static NSString* When(long long millis) {
   return [format stringFromDate:date];
 }
 
-@implementation Message
+@implementation TelMessage
 @end
 
 @implementation Inbox {
-  NSMutableDictionary<NSString*, NSMutableArray<Message*>*>* _threads;
+  NSMutableDictionary<NSString*, NSMutableArray<TelMessage*>*>* _threads;
   NSMutableSet<NSString*>* _known;
-  NSMutableDictionary<NSString*, Message*>* _sending;
+  NSMutableDictionary<NSString*, TelMessage*>* _sending;
   BOOL _posting;
 }
 
@@ -59,14 +59,14 @@ static NSString* When(long long millis) {
   });
 }
 
-- (NSMutableArray<Message*>*)thread:(NSString*)key {
-  NSMutableArray<Message*>* thread = _threads[key];
+- (NSMutableArray<TelMessage*>*)thread:(NSString*)key {
+  NSMutableArray<TelMessage*>* thread = _threads[key];
   if (!thread) _threads[key] = thread = [NSMutableArray array];
   return thread;
 }
 
-- (void)insert:(Message*)message {
-  NSMutableArray<Message*>* thread = [self thread:NumberKey(message.number)];
+- (void)insert:(TelMessage*)message {
+  NSMutableArray<TelMessage*>* thread = [self thread:NumberKey(message.number)];
   NSUInteger at = thread.count;
   while (at > 0 && thread[at - 1].time > message.time) at--;
   [thread insertObject:message atIndex:at];
@@ -74,10 +74,10 @@ static NSString* When(long long millis) {
 }
 
 // MSG <id> <in|out> <millis> <number> <name> <text> <new|old>
-- (Message*)add:(NSArray<NSString*>*)words {
+- (TelMessage*)add:(NSArray<NSString*>*)words {
   if (words.count < 8 || [_known containsObject:words[1]]) return nil;
   [_known addObject:words[1]];
-  Message* message = [[Message alloc] init];
+  TelMessage* message = [[TelMessage alloc] init];
   message.ident = words[1];
   message.incoming = [words[2] isEqualToString:@"in"];
   message.time = words[3].longLongValue;
@@ -86,8 +86,8 @@ static NSString* When(long long millis) {
   message.text = Unpacked(words[6]);
   if (!message.incoming) {
     // The phone's record of what was sent from here takes the place of the placeholder.
-    NSMutableArray<Message*>* thread = [self thread:NumberKey(message.number)];
-    for (Message* placeholder in thread) {
+    NSMutableArray<TelMessage*>* thread = [self thread:NumberKey(message.number)];
+    for (TelMessage* placeholder in thread) {
       if (placeholder.state && [placeholder.text isEqualToString:message.text]) {
         [thread removeObject:placeholder];
         break;
@@ -105,12 +105,12 @@ static NSString* When(long long millis) {
   }];
 }
 
-- (NSArray<Message*>*)messagesFor:(NSString*)key {
+- (NSArray<TelMessage*>*)messagesFor:(NSString*)key {
   return _threads[key] ?: @[];
 }
 
 - (void)sending:(NSString*)text to:(NSString*)number request:(NSString*)request {
-  Message* message = [[Message alloc] init];
+  TelMessage* message = [[TelMessage alloc] init];
   message.number = number;
   message.text = text;
   message.time = (long long)(NSDate.date.timeIntervalSince1970 * 1000);
@@ -120,7 +120,7 @@ static NSString* When(long long millis) {
 }
 
 - (void)request:(NSString*)request failed:(NSString*)why {
-  Message* message = _sending[request];
+  TelMessage* message = _sending[request];
   if (!message) return;
   [_sending removeObjectForKey:request];
   message.state = why ? [@"보내지 못함: " stringByAppendingString:why] : @"보냄";
@@ -129,7 +129,7 @@ static NSString* When(long long millis) {
 @end
 
 static NSString* TitleFor(NSString* key) {
-  for (Message* message in [Inbox.shared messagesFor:key].reverseObjectEnumerator) {
+  for (TelMessage* message in [Inbox.shared messagesFor:key].reverseObjectEnumerator) {
     if (message.name.length) return message.name;
   }
   NSString* number = [Inbox.shared messagesFor:key].lastObject.number;
@@ -137,7 +137,7 @@ static NSString* TitleFor(NSString* key) {
 }
 
 @interface Bubble : UITableViewCell
-- (void)show:(Message*)message;
+- (void)show:(TelMessage*)message;
 @end
 
 @implementation Bubble {
@@ -188,7 +188,7 @@ static NSString* TitleFor(NSString* key) {
   return self;
 }
 
-- (void)show:(Message*)message {
+- (void)show:(TelMessage*)message {
   [NSLayoutConstraint deactivateConstraints:message.incoming ? _right : _left];
   [NSLayoutConstraint activateConstraints:message.incoming ? _left : _right];
   _back.backgroundColor = message.incoming ? UIColor.secondarySystemBackgroundColor : UIColor.systemBlueColor;
@@ -377,7 +377,7 @@ static NSString* TitleFor(NSString* key) {
   UITableViewCell* cell = [table dequeueReusableCellWithIdentifier:@"t"]
       ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"t"];
   NSString* key = _keys[(NSUInteger)path.row];
-  Message* last = [Inbox.shared messagesFor:key].lastObject;
+  TelMessage* last = [Inbox.shared messagesFor:key].lastObject;
   UIListContentConfiguration* content = [UIListContentConfiguration subtitleCellConfiguration];
   content.text = TitleFor(key);
   content.textProperties.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];

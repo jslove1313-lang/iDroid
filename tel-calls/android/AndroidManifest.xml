@@ -19,7 +19,8 @@
     <queries>
         <package android:name="dev.idroid.panel" />
     </queries>
-    <application android:label="iOS 전화 브리지">
+    <application android:label="iOS 전화 브리지"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity android:name=".Main" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

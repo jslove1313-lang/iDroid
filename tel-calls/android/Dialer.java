@@ -27,7 +27,7 @@ public class Dialer extends Activity {
         super.onCreate(b);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(48, 160, 48, 48);
+        page.setPadding(48, 80, 48, 48);
         number = new EditText(this);
         number.setTextSize(30);
         number.setGravity(Gravity.CENTER);
@@ -67,7 +67,7 @@ public class Dialer extends Activity {
         call.setTextSize(22);
         call.setOnClickListener(v -> call());
         page.addView(call);
-        setContentView(page);
+        Main.place(this, page);
         fill(getIntent());
     }
 

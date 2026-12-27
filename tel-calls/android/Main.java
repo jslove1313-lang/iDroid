@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -44,7 +45,7 @@ public class Main extends Activity {
         super.onCreate(b);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(48, 120, 48, 48);
+        page.setPadding(48, 48, 48, 48);
         text = new TextView(this);
         text.setTextSize(17);
         page.addView(text);
@@ -63,15 +64,24 @@ public class Main extends Activity {
                 Uri.parse("package:" + getPackageName()))));
         button(page, "권한 설정 열기 (앱 정보)", v -> startActivity(
                 new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))));
-        ScrollView scroll = new ScrollView(this);
-        scroll.addView(page);
-        setContentView(scroll);
+        place(this, page);
 
         List<String> wanted = missing(NEEDED);
         wanted.addAll(missing(OPTIONAL));
         if (Build.VERSION.SDK_INT >= 33) wanted.addAll(missing(Manifest.permission.POST_NOTIFICATIONS));
         if (wanted.isEmpty()) start();
         else requestPermissions(wanted.toArray(new String[0]), 1);
+    }
+
+    /** Shows a screen's content clear of the status and navigation bars, scrolling if it must. */
+    static void place(Activity activity, View content) {
+        ScrollView scroll = new ScrollView(activity);
+        scroll.setFillViewport(true);
+        scroll.addView(content);
+        FrameLayout frame = new FrameLayout(activity);
+        frame.setFitsSystemWindows(true);  // Android 15 draws apps behind those bars
+        frame.addView(scroll);
+        activity.setContentView(frame);
     }
 
     private Button button(LinearLayout page, String label, View.OnClickListener click) {

@@ -29,7 +29,7 @@ NSString* NumberKey(NSString* number);
 @property(copy, nonatomic) void (^note)(NSString* text);
 @end
 
-@interface Message : NSObject
+@interface TelMessage : NSObject
 @property(copy, nonatomic) NSString* ident;
 @property(copy, nonatomic) NSString* number;
 @property(copy, nonatomic) NSString* name;
@@ -43,9 +43,9 @@ NSString* NumberKey(NSString* number);
 @interface Inbox : NSObject
 + (instancetype)shared;
 @property(copy, nonatomic) NSString* problem;
-- (Message*)add:(NSArray<NSString*>*)words;  // an MSG line; nil if already known
+- (TelMessage*)add:(NSArray<NSString*>*)words;  // an MSG line; nil if already known
 - (NSArray<NSString*>*)threads;              // keys, the latest first
-- (NSArray<Message*>*)messagesFor:(NSString*)key;
+- (NSArray<TelMessage*>*)messagesFor:(NSString*)key;
 - (void)sending:(NSString*)text to:(NSString*)number request:(NSString*)request;
 - (void)request:(NSString*)request failed:(NSString*)why;  // why is nil when it was sent
 - (void)changed;

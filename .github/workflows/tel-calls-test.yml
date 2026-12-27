@@ -38,6 +38,7 @@ jobs:
       - name: Pictures, as text in the log
         if: always()
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick > /dev/null
           for f in tel-calls/build/shots/*.png; do
             convert "$f" -resize 330x -quality 60 /tmp/s.jpg
             echo "PICTURE $(basename "$f" .png) $(base64 -w0 /tmp/s.jpg)"

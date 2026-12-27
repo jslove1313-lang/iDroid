@@ -250,7 +250,11 @@ final class Texts {
 
     private String read(String uri) {
         try (InputStream in = context.getContentResolver().openInputStream(Uri.parse(uri))) {
-            return new String(in.readNBytes(16_000), StandardCharsets.UTF_8);
+            byte[] buffer = new byte[16_000];
+            int length = 0;
+            int n;
+            while (length < buffer.length && (n = in.read(buffer, length, buffer.length - length)) > 0) length += n;
+            return new String(buffer, 0, length, StandardCharsets.UTF_8);
         } catch (Exception e) {
             return null;
         }

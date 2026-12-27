@@ -43,10 +43,10 @@ def tap(text, tries=5):
     return False
 def resumed():
     return ' '.join(re.findall(r'ResumedActivity.*? (\S+/\S+)', sh('dumpsys activity activities')))
-def calls():
-    """The states of the calls Telecom still has."""
-    out = sh('dumpsys telecom')
-    return re.findall(r'^\s+Call id=\S+,.*?state=(\w+)', out, re.M)
+def phone_state():
+    """Android's own word on the call: 0 none, 1 ringing, 2 off hook (one value per SIM)."""
+    states = [int(x) for x in re.findall(r'mCallState=(\d)', sh('dumpsys telephony.registry'))]
+    return max(states) if states else -1
 def notes():
     out = sh('dumpsys notification --noredact')
     return ' '.join(re.findall(r'pkg=' + APP + r'.*?(?=NotificationRecord|\Z)', out, re.S))
@@ -171,17 +171,18 @@ shot('3-ringing')
 check('the call rings as a notification of ours', '걸려 온 전화' in notes(), notes()[:400])
 check('nothing came in front while ringing', resumed() == front, resumed())
 app.send('ANSWER ' + ring[1])
-check('answered from iOS', app.expect('ACTIVE') and wait(lambda: 'ACTIVE' in calls()), calls())
+check('answered from iOS', app.expect('ACTIVE') and wait(lambda: phone_state() == 2 and '통화 중' in notes()),
+      (phone_state(), notes()[:300]))
 time.sleep(4)
 check('nothing came in front after answering', resumed() == front, resumed())
 app.send('HANGUP ' + ring[1])
-check('hung up from iOS', app.expect('END') and wait(lambda: not [c for c in calls() if c not in ('DISCONNECTED',)]), calls())
+check('hung up from iOS', app.expect('END') and wait(lambda: phone_state() == 0), phone_state())
 time.sleep(3)
 
 # --- a call dialed from iOS: the point of the whole thing
 sh('am start -W -a android.settings.SETTINGS'); time.sleep(3)
 front = resumed()
-sh(f"echo -n '{TOKEN} 11111111-2222-3333-4444-555555555555 01087654321' | nc -u -w 2 127.0.0.1 8766", check=False)
+sh(f"echo -n '{TOKEN} 11111111-2222-3333-4444-555555555555 01087654321' | timeout 3 nc -u 127.0.0.1 8766", check=False)
 out = app.expect('OUT')
 check('the dialed call reaches the app', out and out[2] == '01087654321', out)
 seen = set()
@@ -193,7 +194,7 @@ check('the dialed call has a notification', '거는 중' in notes() or '통화 �
 adb('emu', 'gsm', 'accept', '01087654321', check=False); time.sleep(3)
 check('still nothing in front once answered', resumed() == front, resumed())
 app.send('HANGUP ' + out[1])
-check('dialed call hung up from iOS', app.expect('END') and wait(lambda: not [c for c in calls() if c != 'DISCONNECTED']), calls())
+check('dialed call hung up from iOS', app.expect('END') and wait(lambda: phone_state() == 0), phone_state())
 time.sleep(3)
 
 # --- dialing on the Android side
@@ -207,7 +208,7 @@ tap('키패드'); time.sleep(1)
 tap('스피커'); time.sleep(2)
 shot('7-keypad')
 tap('끊기')
-check('hung up on the call screen', wait(lambda: not [c for c in calls() if c != 'DISCONNECTED']), calls())
+check('hung up on the call screen', wait(lambda: phone_state() == 0), phone_state())
 time.sleep(3)
 
 # --- incoming call on a locked phone
@@ -216,10 +217,10 @@ adb('emu', 'gsm', 'call', '01099998888'); time.sleep(8)
 shot('8-locked-ringing')
 check('a locked phone shows our call screen', f'{APP}/.CallScreen' in resumed(), resumed())
 tap('받기')
-check('answered on the call screen', wait(lambda: 'ACTIVE' in calls()), calls())
+check('answered on the call screen', wait(lambda: phone_state() == 2), phone_state())
 shot('9-active')
 tap('끊기')
-check('and hung up', wait(lambda: not [c for c in calls() if c != 'DISCONNECTED']), calls())
+check('and hung up', wait(lambda: phone_state() == 0), phone_state())
 
 crashes = [l for l in adb('logcat', '-d', '-b', 'crash').splitlines() if APP in l]
 check('no crashes', not crashes, '\n'.join(crashes[:30]))

@@ -25,19 +25,27 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.UUID;
+import java.util.function.Consumer;
 
 @SuppressWarnings("deprecation")
-public class Bridge extends Service implements CallServer.Phone, CallServer.Keys {
+public class Bridge extends Service implements CallServer.Phone, CallServer.Keys, CallServer.Data {
     private static final String TAG = "TelBridge";
     private static final String IDROID = "dev.idroid.panel";
-    // Set by the button in Main: until then one app may ask for a key.
-    static volatile long pairingUntil;
+    // The code Main shows: until then an app that knows it may ask for a key.
+    private static String pairingCode;
+    private static long pairingUntil;
+    private static int wrongCodes;
+    // The call iOS just asked for, so that InCall leaves iOS in front for it.
+    private static volatile String iosNumber;
+    private static volatile long iosDialedAt;
     private final Handler main = new Handler(Looper.getMainLooper());
     private Thread dialWorker;
     private long last;
     private String lastId = "";
     private CallServer calls;
+    private Texts texts;
     private boolean watching;
     private boolean offhook;
     private boolean ringPending;
@@ -137,10 +145,44 @@ public class Bridge extends Service implements CallServer.Phone, CallServer.Keys
         return getSharedPreferences("calls", MODE_PRIVATE).getString("key", null);
     }
 
+    /** A new six-digit code, good for two minutes and five tries. */
+    static synchronized String newPairingCode() {
+        pairingCode = String.format("%06d", new SecureRandom().nextInt(1_000_000));
+        pairingUntil = SystemClock.elapsedRealtime() + 120_000;
+        wrongCodes = 0;
+        return pairingCode;
+    }
+
+    private static synchronized boolean take(String code) {
+        if (pairingCode == null || SystemClock.elapsedRealtime() >= pairingUntil) return false;
+        if (!MessageDigest.isEqual(code.getBytes(), pairingCode.getBytes())) {
+            if (++wrongCodes >= 5) pairingCode = null;
+            return false;
+        }
+        pairingCode = null;
+        return true;
+    }
+
+    static boolean dialedFromIos(String number) {
+        return number.equals(iosNumber) && SystemClock.elapsedRealtime() - iosDialedAt < 15_000;
+    }
+
     @Override
-    public synchronized String pair() {
-        if (SystemClock.elapsedRealtime() >= pairingUntil) return null;
-        pairingUntil = 0;
+    public void request(String[] words, Consumer<String> reply) {
+        try {
+            if (words[0].equals("MESSAGES")) texts.history(reply);
+            else if (words[0].equals("CONTACTS")) AddressBook.send(this, reply);
+            else if (words[0].equals("SEND") && words.length == 4) {
+                texts.send(words[1], Texts.unpack(words[2]), Texts.unpack(words[3]), reply);
+            }
+        } catch (RuntimeException e) {
+            Log.e(TAG, "request failed", e);
+        }
+    }
+
+    @Override
+    public String pair(String code) {
+        if (!take(code)) return null;
         String key = UUID.randomUUID().toString().replace("-", "");
         getSharedPreferences("calls", MODE_PRIVATE).edit().putString("key", key).apply();
         return key;
@@ -164,7 +206,9 @@ public class Bridge extends Service implements CallServer.Phone, CallServer.Keys
         }
         if (calls == null) {
             try {
-                calls = new CallServer(8767, this, this);
+                CallServer server = new CallServer(8767, this, this, this);
+                texts = new Texts(this, server::push);
+                calls = server;
                 calls.start();
             } catch (IOException e) {
                 Log.e(TAG, "call server failed", e);
@@ -176,12 +220,14 @@ public class Bridge extends Service implements CallServer.Phone, CallServer.Keys
             else registerReceiver(phoneState, filter);
             watching = true;
         }
+        if (texts != null) texts.watch();  // the permission may have just been given
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
         if (watching) unregisterReceiver(phoneState);
+        if (texts != null) texts.close();
         if (calls != null) calls.close();
         super.onDestroy();
     }
@@ -213,6 +259,8 @@ public class Bridge extends Service implements CallServer.Phone, CallServer.Keys
             last = now;
             dialedAt = now;
             dialing = number;
+            iosNumber = number;
+            iosDialedAt = now;
             getSystemService(TelecomManager.class).placeCall(Uri.fromParts("tel", number, null), null);
         } catch (RuntimeException e) {
             Log.e(TAG, "call failed", e);

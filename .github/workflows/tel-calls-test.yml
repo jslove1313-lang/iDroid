@@ -1,0 +1,70 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs both apps for real, on an Android emulator and an iOS simulator. Push to a tel-test* branch.
+name: tel-calls-test
+on:
+  workflow_dispatch:
+  push:
+    branches: ['tel-test*']
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      TEL_TOKEN: onlyfortheemulator0123456789
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the bridge
+        run: bash tel-calls/build_apk.sh
+
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          script: python3 tel-calls/test/emulator.py
+
+      - name: Pictures, as text in the log
+        if: always()
+        run: |
+          for f in tel-calls/build/shots/*.png; do
+            convert "$f" -resize 330x -quality 60 /tmp/s.jpg
+            echo "PICTURE $(basename "$f" .png) $(base64 -w0 /tmp/s.jpg)"
+          done
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run the app on a simulator
+        run: bash tel-calls/test/simulator.sh
+
+      - name: Pictures, as text in the log
+        if: always()
+        run: |
+          for f in tel-calls/build/shots/*.png; do
+            sips -Z 720 -s format jpeg -s formatOptions 60 "$f" --out /tmp/s.jpg > /dev/null
+            echo "PICTURE $(basename "$f" .png) $(base64 -i /tmp/s.jpg | tr -d '\n')"
+          done
+
+      - name: Build for a phone, and sign it as iDroid's installer would
+        run: |
+          python3 tel-calls/build_ipa.py
+          git clone -q --depth 1 https://github.com/tiann/iDroid /tmp/idroid
+          clang -I /tmp/idroid/guest/installer tel-calls/test/sign.c -o /tmp/sign
+          cp tel-calls/build/ipa/Payload/Calls.app/Calls /tmp/Calls
+          /tmp/sign /tmp/Calls
+          otool -l /tmp/Calls | grep -E 'LC_BUILD_VERSION|minos|sdk|LC_CODE_SIGNATURE|LC_DYLD'

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# The Android phone's calls on iDroid's iOS. Sources and instructions: tel-calls/
+# The Android phone on iDroid's iOS: calls, messages and contacts. Sources and instructions: tel-calls/
 name: tel-calls
 on:
   workflow_dispatch:
@@ -10,13 +10,13 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  bridge:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
-      - name: Test the call protocol
+      - name: Test the protocol
         run: python3 tel-calls/test/run.py
 
       # The same key as tel.yml's, so that this bridge installs over the earlier one.
@@ -30,17 +30,20 @@ jobs:
           TEL_TOKEN: ${{ secrets.TEL_TOKEN }}
         run: KEYSTORE="$PWD/debug.keystore" bash tel-calls/build_apk.sh
 
-      - name: Build the iOS call app
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq lld-18
-          python3 tel-calls/build_ipa.py
-
       - uses: actions/upload-artifact@v7
         with:
           name: TelBridge-calls
           path: tel-calls/out/TelBridge-calls.apk
           if-no-files-found: error
+
+  app:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the iOS app
+        run: python3 tel-calls/build_ipa.py
 
       - uses: actions/upload-artifact@v7
         with:

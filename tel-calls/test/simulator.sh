@@ -20,12 +20,15 @@ xcrun simctl install "$UDID" build/ipa/Payload/Calls.app
 xcrun simctl privacy "$UDID" grant contacts dev.tel.calls
 SIMCTL_CHILD_TEL_DEMO_CODE=123456 xcrun simctl launch "$UDID" dev.tel.calls
 shot() { sleep "$1"; xcrun simctl io "$UDID" screenshot "build/shots/$2.png"; }
-shot 14 1-connect
-shot 7 2-threads
-shot 6 3-chat
-shot 7 4-sent
+# The demo (ios/main.m) pairs after 15 s, copies contacts at 22 s, shows the messages at 45 s,
+# opens a conversation at 58 s and sends at 72 s.
+shot 8 1-connect
+shot 28 2-contacts-copied
+shot 16 3-messages
+shot 14 4-chat
+shot 14 5-sent
 xcrun simctl launch "$UDID" com.apple.MobileAddressBook
-shot 8 5-contacts
+shot 25 6-contacts-app
 cat build/bridge.log
 for wanted in 'GOT PAIR right' 'GOT AUTH' 'GOT MESSAGES' 'GOT CONTACTS' 'GOT SEND 010-1111-2222'; do
   grep -q "$wanted" build/bridge.log || { echo "missing: $wanted"; exit 1; }

@@ -60,19 +60,19 @@
   void (^after)(double, dispatch_block_t) = ^(double seconds, dispatch_block_t block) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
   };
-  after(2, ^{
+  after(15, ^{
     [self->_link pairWithCode:NSProcessInfo.processInfo.environment[@"TEL_DEMO_CODE"]];
   });
-  after(8, ^{
+  after(22, ^{
     [self->_setup syncContacts];
   });
-  after(16, ^{
+  after(45, ^{
     self.tabs.selectedIndex = 0;
   });
-  after(24, ^{
+  after(58, ^{
     [self->_threads openNumber:@"010-1111-2222"];
   });
-  after(28, ^{
+  after(72, ^{
     UINavigationController* messages = self.tabs.viewControllers.firstObject;
     [messages.topViewController performSelector:@selector(send:) withObject:@"네, 곧 갈게요."];
   });

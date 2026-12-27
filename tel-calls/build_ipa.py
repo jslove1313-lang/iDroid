@@ -28,7 +28,7 @@ sdk = 'iphonesimulator' if simulator else 'iphoneos'
 target = (platform.machine() if simulator else 'arm64') + '-apple-ios17.0' + ('-simulator' if simulator else '')
 command = ['xcrun', '--sdk', sdk, 'clang', '-target', target, '-fobjc-arc', '-O1', '-Wall', '-Werror',
            '-o', APP + '/Calls'] + sorted(glob.glob('ios/*.m'))
-for name in ('Foundation', 'UIKit', 'CallKit', 'AVFAudio', 'Contacts', 'UserNotifications'):
+for name in ('Foundation', 'CoreGraphics', 'UIKit', 'CallKit', 'AVFAudio', 'Contacts', 'UserNotifications'):
     command += ['-framework', name]
 if not simulator:
     command.append('-Wl,-no_adhoc_codesign')

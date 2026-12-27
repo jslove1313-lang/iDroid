@@ -170,6 +170,18 @@ jobs:
           fmt = 'int n = vsnprintf(buf, sizeof buf - 1, fmt, ap);\n  if (n < 0) return;\n'
           edit('kernel/log.cpp', fmt,
                fmt + '  if (n > 15 && strncmp(buf, "  writev fd ", 12) == 0) tel_dial_line(buf + 15);\n')
+          # 4. passcode research: which key store calls iOS makes. Numbers and sizes only, never contents.
+          edit('kernel/iokit.cpp', '      method_reply(obytes.data(), inband_out, oscal);\n',
+               '''      if (cls == "AppleKeyStore") {
+                  static std::atomic<uint32_t> seen[128];
+                  const uint32_t s = static_cast<uint32_t>(selector);
+                  if (s < 128 && seen[s].fetch_add(1) < 40)
+                    logf("TEL aks pid %d selector %u scalars %zu in %zu out %u", static_cast<int>(getpid()), s,
+                         static_cast<size_t>(scalars.size()), static_cast<size_t>(inband.size()),
+                         static_cast<unsigned>(inband_out));
+                }
+                method_reply(obytes.data(), inband_out, oscal);
+          ''')
           assert not missing, missing
           EOF
           git -C src diff

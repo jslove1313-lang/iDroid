@@ -82,15 +82,25 @@ final class Texts {
     /** Starts watching for new messages, once reading them has been allowed. */
     synchronized void watch() {
         if (observer != null || !allowed(Manifest.permission.READ_SMS)) return;
-        handler.post(() -> {
-            for (Message m : recent(30, 15)) seen.add(m.id);
-        });
-        Runnable look = () -> {
-            for (Message m : recent(30, 15)) {
-                if (seen.add(m.id)) push.accept(line(m, new HashMap<>(), true));
+        Runnable look = new Runnable() {
+            private boolean seeded;  // what was there before is not news
+            private int failures;
+
+            @Override
+            public void run() {
+                try {
+                    for (Message m : recent(30, 15)) {
+                        if (seen.add(m.id) && seeded) push.accept(line(m, new HashMap<>(), true));
+                    }
+                    seeded = true;
+                } catch (RuntimeException e) {
+                    // The permission can be allowed before the provider lets us in.
+                    Log.e(TAG, "read messages failed", e);
+                    if (!seeded && ++failures < 10) handler.postDelayed(this, 3000);
+                }
             }
         };
-        observer = new ContentObserver(handler) {
+        ContentObserver changes = new ContentObserver(handler) {
             @Override
             public void onChange(boolean self) {
                 // Several changes come for one message, and an MMS gets its text a moment later.
@@ -98,7 +108,14 @@ final class Texts {
                 handler.postDelayed(look, 800);
             }
         };
-        context.getContentResolver().registerContentObserver(Uri.parse("content://mms-sms/"), true, observer);
+        try {
+            context.getContentResolver().registerContentObserver(Uri.parse("content://mms-sms/"), true, changes);
+        } catch (RuntimeException e) {
+            Log.e(TAG, "cannot watch messages", e);
+            return;
+        }
+        observer = changes;
+        handler.post(look);
     }
 
     synchronized void close() {

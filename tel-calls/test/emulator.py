@@ -98,29 +98,9 @@ sh('input keyevent KEYCODE_WAKEUP'); sh('wm dismiss-keyguard')
 sh(f'am start -W -n {APP}/.Main')
 time.sleep(3)
 
-# Before it is the phone app, the stock call screen is in charge and ours does nothing.
-sh('input keyevent KEYCODE_HOME'); time.sleep(2)
-adb('emu', 'gsm', 'call', '01000000000')
-time.sleep(5)
-check('without the role our call screen stays out of it', '걸려 온 전화' not in notes())
-adb('emu', 'gsm', 'cancel', '01000000000'); time.sleep(4)
-
-sh(f'am start -W -n {APP}/.Main'); time.sleep(2)
+# Texts and contacts come first, while this is not the phone app: Android would give the phone
+# app these permissions itself.
 shot('1-main')
-asked = tap('기본 전화 앱으로 켜기'); time.sleep(3)
-shot('2-role-request')
-print('role dialog:', screen())
-for label in ('iOS 전화 브리지',):
-    tap(label)
-for label in ('Set as default', 'SET AS DEFAULT', 'OK'):
-    if tap(label, tries=2): break
-time.sleep(3)
-holders = sh('cmd role get-role-holders android.app.role.DIALER')
-check('the app can become the default phone app from its button', APP in holders, holders)
-if APP not in holders:
-    sh(f'cmd role add-role-holder android.app.role.DIALER {APP}', check=False); time.sleep(2)
-    check('the role can be given at all', APP in sh('cmd role get-role-holders android.app.role.DIALER'))
-
 sh(f'am start -W -n {APP}/.Main'); time.sleep(3)
 check('pairing button', tap('iOS 앱 연결'))
 time.sleep(2)
@@ -159,6 +139,31 @@ app.send(f'SEND r1 {pack("010-5555-6666")} {pack("on my way 답장")}')
 sent = app.expect('SENT', 'FAILED', seconds=45)
 check('a text is sent', sent and sent[0] == 'SENT', sent)
 check('the phone recorded it', wait(lambda: 'on my way' in content('query --uri content://sms/sent --projection body')))
+
+# Before it is the phone app, the stock call screen is in charge and ours does nothing.
+sh('input keyevent KEYCODE_HOME'); time.sleep(2)
+adb('emu', 'gsm', 'call', '01000000000')
+check('without the role a call still reaches the app', app.expect('RING', where=lambda w: w[2] != '-'))
+time.sleep(3)
+check('without the role our call screen stays out of it', '걸려 온 전화' not in notes())
+adb('emu', 'gsm', 'cancel', '01000000000')
+check('and its end', app.expect('END'))
+time.sleep(3)
+
+sh(f'am start -W -n {APP}/.Main'); time.sleep(2)
+asked = tap('기본 전화 앱으로 켜기'); time.sleep(3)
+shot('2-role-request')
+print('role dialog:', screen())
+for label in ('iOS 전화 브리지',):
+    tap(label)
+for label in ('Set as default', 'SET AS DEFAULT', 'OK'):
+    if tap(label, tries=2): break
+time.sleep(3)
+holders = sh('cmd role get-role-holders android.app.role.DIALER')
+check('the app can become the default phone app from its button', APP in holders, holders)
+if APP not in holders:
+    sh(f'cmd role add-role-holder android.app.role.DIALER {APP}', check=False); time.sleep(2)
+    check('the role can be given at all', APP in sh('cmd role get-role-holders android.app.role.DIALER'))
 
 # --- incoming call, answered from iOS, with another app in front
 sh('am start -W -a android.settings.SETTINGS'); time.sleep(3)
@@ -222,9 +227,13 @@ shot('9-active')
 tap('끊기')
 check('and hung up', wait(lambda: phone_state() == 0), phone_state())
 
-crashes = [l for l in adb('logcat', '-d', '-b', 'crash').splitlines() if APP in l]
-check('no crashes', not crashes, '\n'.join(crashes[:30]))
-if fails or crashes:
+crash_log = adb('logcat', '-d', '-b', 'crash')
+crashes = APP in crash_log
+check('no crashes', not crashes)
+if crashes: print('\n'.join(crash_log.splitlines()[:80]))
+print('--- what the bridge logged')
+print(adb('logcat', '-d', '-s', 'TelBridge:*')[-4000:])
+if fails:
     print(adb('logcat', '-d', '-s', 'AndroidRuntime:E', 'TelBridge:*', 'Telecom:W')[-6000:])
     print('screen:', screen())
 print(f'{len(fails)} failed')

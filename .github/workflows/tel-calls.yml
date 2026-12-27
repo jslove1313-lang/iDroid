@@ -37,7 +37,7 @@ jobs:
           if-no-files-found: error
 
   app:
-    runs-on: macos-26
+    runs-on: macos-26-intel  # builds for the phone's arm64; the arm64 Macs are often all busy
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7

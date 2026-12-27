@@ -7,6 +7,7 @@ Xcode's simulator instead, to test it there, and left in build/ipa/Payload/Calls
 """
 import glob
 import os
+import platform
 import plistlib
 import shutil
 import subprocess
@@ -23,7 +24,8 @@ os.makedirs('out', exist_ok=True)
 
 simulator = '--simulator' in sys.argv
 sdk = 'iphonesimulator' if simulator else 'iphoneos'
-target = 'arm64-apple-ios17.0' + ('-simulator' if simulator else '')
+# A phone is arm64; a simulator has the Mac's own processor.
+target = (platform.machine() if simulator else 'arm64') + '-apple-ios17.0' + ('-simulator' if simulator else '')
 command = ['xcrun', '--sdk', sdk, 'clang', '-target', target, '-fobjc-arc', '-O1', '-Wall', '-Werror',
            '-o', APP + '/Calls'] + sorted(glob.glob('ios/*.m'))
 for name in ('Foundation', 'UIKit', 'CallKit', 'AVFAudio', 'Contacts', 'UserNotifications'):
